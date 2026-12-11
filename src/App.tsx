@@ -38,6 +38,9 @@ import {
   googleSignIn,
   googleLogout,
   clearCachedGoogleToken,
+  ensureGoogleAccessToken,
+  getGoogleAccessToken,
+  hasDriveFileScope,
 } from './services/googleAuth';
 import {
   SheetConnectionConfig,
@@ -75,26 +78,85 @@ const STORAGE_KEY_TRUCK_TRIPS = 'mototrack_sheet_truck_trips_v7';
 const STORAGE_KEY_ACTIVE_TRIP = 'mototrack_active_trip_v1';
 const STORAGE_KEY_AUTH = 'mototrack_auth_v2';
 const STORAGE_KEY_SHEET_CONFIG = 'mototrack_sheet_config_v1';
+const SESSION_DURATION_MS = 10 * 60 * 1000; // 10 minutes sliding session timeout
+
+interface StoredAuthSession {
+  isLoggedIn: boolean;
+  userRole: UserRole;
+  currentUser: string;
+  expiresAt: number;
+  wasExpired: boolean;
+}
+
+function readInitialAuthSession(): StoredAuthSession {
+  try {
+    localStorage.removeItem('mototrack_auth_v1');
+  } catch {}
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_AUTH);
+    if (!raw) {
+      return {
+        isLoggedIn: false,
+        userRole: 'driver',
+        currentUser: 'Pengguna',
+        expiresAt: 0,
+        wasExpired: false,
+      };
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed?.isLoggedIn) {
+      return {
+        isLoggedIn: false,
+        userRole: parsed?.userRole || 'driver',
+        currentUser: parsed?.currentUser || 'Pengguna',
+        expiresAt: 0,
+        wasExpired: false,
+      };
+    }
+    const role: UserRole = parsed.userRole || 'driver';
+    const isExpired =
+      role !== 'public' &&
+      typeof parsed.expiresAt === 'number' &&
+      Date.now() > parsed.expiresAt;
+    if (isExpired) {
+      try {
+        localStorage.removeItem(STORAGE_KEY_AUTH);
+      } catch {}
+      return {
+        isLoggedIn: false,
+        userRole: 'driver',
+        currentUser: 'Pengguna',
+        expiresAt: 0,
+        wasExpired: true,
+      };
+    }
+    return {
+      isLoggedIn: true,
+      userRole: role,
+      currentUser: parsed.currentUser || 'Pengguna',
+      expiresAt: Date.now() + SESSION_DURATION_MS,
+      wasExpired: false,
+    };
+  } catch {
+    return {
+      isLoggedIn: false,
+      userRole: 'driver',
+      currentUser: 'Pengguna',
+      expiresAt: 0,
+      wasExpired: false,
+    };
+  }
+}
 
 export default function App() {
+  const initialAuthSession = useMemo(() => readInitialAuthSession(), []);
+
   // Authentication State
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    try {
-      localStorage.removeItem('mototrack_auth_v1');
-    } catch {}
-    const saved = localStorage.getItem(STORAGE_KEY_AUTH);
-    return saved ? JSON.parse(saved).isLoggedIn : false;
-  });
-
-  const [userRole, setUserRole] = useState<UserRole>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY_AUTH);
-    return saved ? JSON.parse(saved).userRole : 'driver';
-  });
-
-  const [currentUser, setCurrentUser] = useState<string>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY_AUTH);
-    return saved ? JSON.parse(saved).currentUser : 'Pengguna';
-  });
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(initialAuthSession.isLoggedIn);
+  const [userRole, setUserRole] = useState<UserRole>(initialAuthSession.userRole);
+  const [currentUser, setCurrentUser] = useState<string>(initialAuthSession.currentUser);
+  const sessionExpiresAtRef = useRef<number>(initialAuthSession.expiresAt);
+  const lastSessionWriteRef = useRef<number>(0);
 
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
@@ -417,12 +479,41 @@ export default function App() {
       };
     });
 
-  // Sync non-sensitive state to LocalStorage safely (never crash on browser 5MB QuotaExceededError)
+  // Sync non-sensitive session metadata to LocalStorage safely (10-minute sliding session)
+  const refreshSessionActivity = (forceWrite = false) => {
+    if (!isLoggedIn || userRole === 'public') return;
+    const nowMs = Date.now();
+    const nextExpiry = nowMs + SESSION_DURATION_MS;
+    sessionExpiresAtRef.current = nextExpiry;
+    if (forceWrite || nowMs - lastSessionWriteRef.current >= 15000) {
+      lastSessionWriteRef.current = nowMs;
+      try {
+        localStorage.setItem(
+          STORAGE_KEY_AUTH,
+          JSON.stringify({ isLoggedIn, userRole, currentUser, expiresAt: nextExpiry })
+        );
+      } catch {
+        // ignore storage quota errors for auth metadata
+      }
+    }
+  };
+
   useEffect(() => {
     try {
+      if (!isLoggedIn) {
+        localStorage.removeItem(STORAGE_KEY_AUTH);
+        sessionExpiresAtRef.current = 0;
+        return;
+      }
+      const nextExpiry =
+        userRole === 'public'
+          ? 0
+          : Math.max(sessionExpiresAtRef.current, Date.now() + SESSION_DURATION_MS);
+      sessionExpiresAtRef.current = nextExpiry;
+      lastSessionWriteRef.current = Date.now();
       localStorage.setItem(
         STORAGE_KEY_AUTH,
-        JSON.stringify({ isLoggedIn, userRole, currentUser })
+        JSON.stringify({ isLoggedIn, userRole, currentUser, expiresAt: nextExpiry })
       );
     } catch {
       // ignore storage quota errors for auth metadata
@@ -721,8 +812,13 @@ export default function App() {
 
   const handleGoogleSignIn = async (options?: { forceConsent?: boolean }) => {
     const prevEmail = lastGoogleEmailRef.current;
-    const result = await googleSignIn(options);
+    const result = await googleSignIn({
+      forceConsent: options?.forceConsent,
+      loginHint: options?.forceConsent ? googleUser?.email : undefined,
+    });
     if (result) {
+      sessionExpiresAtRef.current = Date.now() + SESSION_DURATION_MS;
+      refreshSessionActivity(true);
       const nextEmail = result.user.email?.toLowerCase() || null;
       const switchedAccount = !!prevEmail && !!nextEmail && prevEmail !== nextEmail;
       lastGoogleEmailRef.current = nextEmail;
@@ -776,6 +872,8 @@ export default function App() {
   };
 
   const handleLogin = (role: UserRole, username: string) => {
+    sessionExpiresAtRef.current = role === 'public' ? 0 : Date.now() + SESSION_DURATION_MS;
+    lastSessionWriteRef.current = Date.now();
     setIsLoggedIn(true);
     setUserRole(role);
     setCurrentUser(username);
@@ -787,6 +885,8 @@ export default function App() {
     const prevEmail = lastGoogleEmailRef.current;
     const result = await googleSignIn();
     if (result) {
+      sessionExpiresAtRef.current = role === 'public' ? 0 : Date.now() + SESSION_DURATION_MS;
+      lastSessionWriteRef.current = Date.now();
       const nextEmail = result.user.email?.toLowerCase() || null;
       const switchedAccount = !!prevEmail && !!nextEmail && prevEmail !== nextEmail;
       lastGoogleEmailRef.current = nextEmail;
@@ -823,9 +923,10 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = async (dueToTimeout = false) => {
     manualSheetOverrideRef.current = false;
     lastGoogleEmailRef.current = null;
+    sessionExpiresAtRef.current = 0;
     setIsLoggedIn(false);
     setUserRole('driver');
     setCurrentTab('dashboard');
@@ -843,7 +944,80 @@ export default function App() {
       setGoogleUser(null);
       setGoogleAccessToken(null);
     } catch {}
+    if (dueToTimeout) {
+      showToast('Sesi 10 menit berakhir karena tidak ada aktivitas. Silakan masuk kembali.');
+    }
   };
+
+  // Clean up expired session detected on initial mount
+  useEffect(() => {
+    if (initialAuthSession.wasExpired) {
+      googleLogout().catch(() => {});
+      showToast('Sesi 10 menit berakhir karena tidak ada aktivitas. Silakan masuk kembali.');
+    }
+  }, [initialAuthSession.wasExpired]);
+
+  // Keep 10-minute sliding session active while user interacts or returns within 10 minutes
+  useEffect(() => {
+    if (!isLoggedIn || userRole === 'public') return;
+
+    const handleActivity = () => {
+      refreshSessionActivity(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (sessionExpiresAtRef.current > 0 && Date.now() > sessionExpiresAtRef.current) {
+        handleLogout(true);
+        return;
+      }
+      refreshSessionActivity(true);
+      if (googleUser?.email && !getGoogleAccessToken()) {
+        ensureGoogleAccessToken({
+          allowPopup: false,
+          loginHint: googleUser.email,
+        })
+          .then((res) => {
+            if (res.accessToken) {
+              setGoogleAccessToken(res.accessToken);
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('scroll', handleActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const intervalId = window.setInterval(() => {
+      if (sessionExpiresAtRef.current > 0 && Date.now() > sessionExpiresAtRef.current) {
+        handleLogout(true);
+      } else if (googleUser?.email) {
+        ensureGoogleAccessToken({
+          allowPopup: false,
+          loginHint: googleUser.email,
+        })
+          .then((res) => {
+            if (res.accessToken && res.accessToken !== getGoogleAccessToken()) {
+              setGoogleAccessToken(res.accessToken);
+            }
+          })
+          .catch(() => {});
+      }
+    }, 15000);
+
+    return () => {
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('scroll', handleActivity);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, [isLoggedIn, userRole, currentUser, googleUser]);
 
   const handleSelectDealer = (dealer: DealerStop, tripId?: string) => {
     if (tripId) {
@@ -928,20 +1102,61 @@ export default function App() {
       );
     }
 
-    if (sheetConnection && confirmedStop && googleAccessToken) {
+    if (sheetConnection && confirmedStop) {
       const currentTrip = trip;
       const currentStop = confirmedStop;
       const currentConfirmation = confirmationData;
-      const token = googleAccessToken;
+      const currentSheetConnection = sheetConnection;
+      refreshSessionActivity(true);
       (async () => {
         try {
-          const res = await updateStopStatusAndLogInSheet(
-            token,
-            sheetConnection,
-            currentTrip,
-            currentStop,
-            currentConfirmation
-          );
+          let token = googleAccessToken || getGoogleAccessToken();
+          if (!token) {
+            const ensured = await ensureGoogleAccessToken({
+              allowPopup: false,
+              loginHint: googleUser?.email,
+            });
+            token = ensured.accessToken;
+            if (token) {
+              setGoogleAccessToken(token);
+            }
+          }
+          if (!token) {
+            return;
+          }
+
+          let res;
+          try {
+            res = await updateStopStatusAndLogInSheet(
+              token,
+              currentSheetConnection,
+              currentTrip,
+              currentStop,
+              currentConfirmation
+            );
+          } catch (err) {
+            if (err instanceof GoogleAuthExpiredError) {
+              const refreshed = await ensureGoogleAccessToken({
+                allowPopup: false,
+                forceRefresh: true,
+                loginHint: googleUser?.email,
+              });
+              if (!refreshed.accessToken) {
+                throw err;
+              }
+              setGoogleAccessToken(refreshed.accessToken);
+              res = await updateStopStatusAndLogInSheet(
+                refreshed.accessToken,
+                currentSheetConnection,
+                currentTrip,
+                currentStop,
+                currentConfirmation
+              );
+            } else {
+              throw err;
+            }
+          }
+
           if (res.uploadedPhotoUrl) {
             const targetTripId = currentTrip.id;
             const targetStopId = currentStop.id;
@@ -979,21 +1194,25 @@ export default function App() {
 
   const handleConfirmSheetHandoverSync = async () => {
     if (!handoverSheetConfirm || !sheetConnection) return;
+    refreshSessionActivity(true);
     setHandoverSheetConfirm((prev) =>
       prev ? { ...prev, payload: { ...prev.payload, isLoading: true } } : null
     );
     try {
-      let activeToken = googleAccessToken;
+      let activeToken = googleAccessToken || getGoogleAccessToken();
       if (!activeToken) {
-        const signInRes = await googleSignIn();
-        if (!signInRes?.accessToken) {
+        const ensured = await ensureGoogleAccessToken({
+          allowPopup: true,
+          loginHint: googleUser?.email,
+        });
+        if (!ensured.accessToken) {
           setHandoverSheetConfirm(null);
           showToast('Login Google dibatalkan. Pembaruan belum dikirim ke Sheet.');
           return;
         }
-        setGoogleUser(signInRes.user);
-        setGoogleAccessToken(signInRes.accessToken);
-        activeToken = signInRes.accessToken;
+        if (ensured.user) setGoogleUser(ensured.user);
+        setGoogleAccessToken(ensured.accessToken);
+        activeToken = ensured.accessToken;
       }
 
       let res;
@@ -1006,18 +1225,40 @@ export default function App() {
           handoverSheetConfirm.confirmationData
         );
       } catch (err) {
-        if (
-          err instanceof GoogleAuthExpiredError ||
-          err instanceof GoogleDrivePermissionError
-        ) {
-          const needConsent = err instanceof GoogleDrivePermissionError;
+        if (err instanceof GoogleAuthExpiredError) {
           clearCachedGoogleToken();
           setGoogleAccessToken(null);
-          const reAuthRes = await googleSignIn({ forceConsent: needConsent });
-          if (!reAuthRes?.accessToken) {
+          const reAuthRes = await ensureGoogleAccessToken({
+            allowPopup: true,
+            forceRefresh: true,
+            loginHint: googleUser?.email,
+          });
+          if (!reAuthRes.accessToken) {
             throw err;
           }
-          setGoogleUser(reAuthRes.user);
+          if (reAuthRes.user) setGoogleUser(reAuthRes.user);
+          setGoogleAccessToken(reAuthRes.accessToken);
+          res = await updateStopStatusAndLogInSheet(
+            reAuthRes.accessToken,
+            sheetConnection,
+            handoverSheetConfirm.tripSnapshot,
+            handoverSheetConfirm.dealerStop,
+            handoverSheetConfirm.confirmationData
+          );
+        } else if (err instanceof GoogleDrivePermissionError) {
+          const alreadyHasDrive = await hasDriveFileScope(activeToken);
+          if (alreadyHasDrive) {
+            throw err;
+          }
+          const reAuthRes = await ensureGoogleAccessToken({
+            allowPopup: true,
+            forceConsent: true,
+            loginHint: googleUser?.email,
+          });
+          if (!reAuthRes.accessToken) {
+            throw err;
+          }
+          if (reAuthRes.user) setGoogleUser(reAuthRes.user);
           setGoogleAccessToken(reAuthRes.accessToken);
           res = await updateStopStatusAndLogInSheet(
             reAuthRes.accessToken,
@@ -1145,11 +1386,15 @@ export default function App() {
     let photoWarningNote = '';
     let unmatchedWarning = false;
     if (sheetConnection) {
+      refreshSessionActivity(true);
       try {
-        let activeToken = googleAccessToken;
+        let activeToken = googleAccessToken || getGoogleAccessToken();
         if (!activeToken) {
-          const signInRes = await googleSignIn().catch(() => null);
-          if (!signInRes?.accessToken) {
+          const ensured = await ensureGoogleAccessToken({
+            allowPopup: true,
+            loginHint: googleUser?.email,
+          }).catch(() => ({ user: null, accessToken: null }));
+          if (!ensured.accessToken) {
             setIsSubmittingCheckout(false);
             setIsCheckoutModalOpen(false);
             showToast(
@@ -1157,9 +1402,9 @@ export default function App() {
             );
             return;
           }
-          setGoogleUser(signInRes.user);
-          setGoogleAccessToken(signInRes.accessToken);
-          activeToken = signInRes.accessToken;
+          if (ensured.user) setGoogleUser(ensured.user);
+          setGoogleAccessToken(ensured.accessToken);
+          activeToken = ensured.accessToken;
         }
 
         let res;
@@ -1174,18 +1419,42 @@ export default function App() {
             photoEvidenceUrl
           );
         } catch (err) {
-          if (
-            err instanceof GoogleAuthExpiredError ||
-            err instanceof GoogleDrivePermissionError
-          ) {
-            const needConsent = err instanceof GoogleDrivePermissionError;
+          if (err instanceof GoogleAuthExpiredError) {
             clearCachedGoogleToken();
             setGoogleAccessToken(null);
-            const signInRes = await googleSignIn({ forceConsent: needConsent }).catch(() => null);
-            if (!signInRes?.accessToken) {
+            const signInRes = await ensureGoogleAccessToken({
+              allowPopup: true,
+              forceRefresh: true,
+              loginHint: googleUser?.email,
+            }).catch(() => ({ user: null, accessToken: null }));
+            if (!signInRes.accessToken) {
               throw err;
             }
-            setGoogleUser(signInRes.user);
+            if (signInRes.user) setGoogleUser(signInRes.user);
+            setGoogleAccessToken(signInRes.accessToken);
+            res = await updateWarehouseCheckoutInSheet(
+              signInRes.accessToken,
+              sheetConnection,
+              targetTrip,
+              departureDate,
+              departureTime,
+              actualLocation,
+              photoEvidenceUrl
+            );
+          } else if (err instanceof GoogleDrivePermissionError) {
+            const alreadyHasDrive = await hasDriveFileScope(activeToken);
+            if (alreadyHasDrive) {
+              throw err;
+            }
+            const signInRes = await ensureGoogleAccessToken({
+              allowPopup: true,
+              forceConsent: true,
+              loginHint: googleUser?.email,
+            }).catch(() => ({ user: null, accessToken: null }));
+            if (!signInRes.accessToken) {
+              throw err;
+            }
+            if (signInRes.user) setGoogleUser(signInRes.user);
             setGoogleAccessToken(signInRes.accessToken);
             res = await updateWarehouseCheckoutInSheet(
               signInRes.accessToken,
@@ -1305,6 +1574,7 @@ export default function App() {
 
   const handleConfirmResetSimulation = async () => {
     if (!resetSimConfirm) return;
+    refreshSessionActivity(true);
     const targetTrip = resetSimConfirm.tripSnapshot;
 
     setResetSimConfirm((prev) =>
@@ -1342,33 +1612,44 @@ export default function App() {
     );
 
     let sheetSynced = false;
-    if (sheetConnection && googleAccessToken) {
-      try {
-        const res = await resetTripStatusesInSheet(
-          googleAccessToken,
-          sheetConnection,
-          targetTrip.vehiclePlate !== '-' ? targetTrip.vehiclePlate : undefined,
-          targetTrip.driverName !== '-' ? targetTrip.driverName : undefined,
-          targetTrip.stops.map((s) => s.suratJalanNo),
-          targetTrip.tripCode
-        );
-        if (res.resetRows > 0) {
-          sheetSynced = true;
-          const nowTime =
-            new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
-            ' WIB';
-          setSheetConnection((prev) => (prev ? { ...prev, lastSyncedAt: nowTime } : prev));
+    if (sheetConnection) {
+      let activeToken = googleAccessToken || getGoogleAccessToken();
+      if (!activeToken && googleUser?.email) {
+        const ensured = await ensureGoogleAccessToken({
+          allowPopup: false,
+          loginHint: googleUser.email,
+        }).catch(() => ({ user: null, accessToken: null }));
+        activeToken = ensured.accessToken;
+        if (activeToken) setGoogleAccessToken(activeToken);
+      }
+      if (activeToken) {
+        try {
+          const res = await resetTripStatusesInSheet(
+            activeToken,
+            sheetConnection,
+            targetTrip.vehiclePlate !== '-' ? targetTrip.vehiclePlate : undefined,
+            targetTrip.driverName !== '-' ? targetTrip.driverName : undefined,
+            targetTrip.stops.map((s) => s.suratJalanNo),
+            targetTrip.tripCode
+          );
+          if (res.resetRows > 0) {
+            sheetSynced = true;
+            const nowTime =
+              new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
+              ' WIB';
+            setSheetConnection((prev) => (prev ? { ...prev, lastSyncedAt: nowTime } : prev));
+          }
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) {
+            clearCachedGoogleToken();
+            setGoogleAccessToken(null);
+          }
+          setResetSimConfirm(null);
+          showToast(
+            `✓ Status lokal ${targetTrip.driverName} direset. Hubungkan ulang Google untuk reset di Sheet.`
+          );
+          return;
         }
-      } catch (err) {
-        if (err instanceof GoogleAuthExpiredError) {
-          clearCachedGoogleToken();
-          setGoogleAccessToken(null);
-        }
-        setResetSimConfirm(null);
-        showToast(
-          `✓ Status lokal ${targetTrip.driverName} direset. Hubungkan ulang Google untuk reset di Sheet.`
-        );
-        return;
       }
     }
 
@@ -1420,10 +1701,31 @@ export default function App() {
     return (
       <>
         <LoginModal onLogin={handleLogin} onGoogleLogin={handleLoginWithGoogle} />
+        {toastMessage && (
+          <div className="fixed inset-x-0 bottom-6 z-[3000] flex items-center justify-center px-4 pointer-events-none">
+            <div className="pointer-events-auto bg-slate-900/92 backdrop-blur-xl text-white px-5 py-3.5 rounded-2xl shadow-[0_20px_50px_rgba(15,23,42,0.4)] border border-white/20 flex items-center gap-3 text-sm animate-in fade-in slide-in-from-bottom-3 duration-200">
+              <CheckCircle2 className="w-5 h-5 text-amber-400 shrink-0" />
+              <p className="font-semibold tracking-tight">{toastMessage}</p>
+            </div>
+          </div>
+        )}
         <OfflineIndicator />
       </>
     );
   }
+
+  const openCheckoutModalWithSilentRefresh = (tripId?: string) => {
+    if (tripId) handleSelectTrip(tripId);
+    refreshSessionActivity(true);
+    if (googleUser?.email && !getGoogleAccessToken()) {
+      ensureGoogleAccessToken({ allowPopup: false, loginHint: googleUser.email })
+        .then((res) => {
+          if (res.accessToken) setGoogleAccessToken(res.accessToken);
+        })
+        .catch(() => {});
+    }
+    setIsCheckoutModalOpen(true);
+  };
 
   return (
     <div className="h-dvh overflow-hidden glass-app-canvas flex flex-col text-slate-900">
@@ -1433,7 +1735,7 @@ export default function App() {
         userRole={userRole}
         currentUser={currentUser}
         googlePhotoUrl={googleUser?.photoURL}
-        onLogout={handleLogout}
+        onLogout={() => handleLogout(false)}
         alerts={alerts}
         onAcknowledgeAlert={handleAcknowledgeAlert}
         onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
@@ -1454,17 +1756,24 @@ export default function App() {
             userRole={userRole}
             currentUser={currentUser}
             googleUser={googleUser}
-            onSelectDealer={handleSelectDealer}
+            onSelectDealer={(dealer, tripId) => {
+              refreshSessionActivity(true);
+              if (googleUser?.email && !getGoogleAccessToken()) {
+                ensureGoogleAccessToken({ allowPopup: false, loginHint: googleUser.email })
+                  .then((res) => {
+                    if (res.accessToken) setGoogleAccessToken(res.accessToken);
+                  })
+                  .catch(() => {});
+              }
+              handleSelectDealer(dealer, tripId);
+            }}
             onOpenMap={(tripId) => {
               if (tripId) handleSelectTrip(tripId);
               navigateToTab('map');
             }}
             onOpenDriverProfile={() => navigateToTab('profile')}
             onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
-            onOpenWarehouseCheckout={(tripId) => {
-              if (tripId) handleSelectTrip(tripId);
-              setIsCheckoutModalOpen(true);
-            }}
+            onOpenWarehouseCheckout={openCheckoutModalWithSilentRefresh}
             onResetSimulation={
               userRole === 'admin' || isFirestoreAdmin
                 ? (tripId) => handleRequestResetSimulation(tripId)
@@ -1485,7 +1794,7 @@ export default function App() {
             originDepoName={trip.originDepo.name}
             originDepartureTime={trip.originDepo.departureTime}
             isWarehouseDeparted={trip.originDepo.status === 'departed'}
-            onOpenWarehouseCheckout={() => setIsCheckoutModalOpen(true)}
+            onOpenWarehouseCheckout={() => openCheckoutModalWithSilentRefresh()}
             onBack={() => navigateToTab('dashboard')}
             onConfirmHandover={handleConfirmHandover}
             onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
@@ -1552,6 +1861,17 @@ export default function App() {
         onTokenExpired={() => {
           clearCachedGoogleToken();
           setGoogleAccessToken(null);
+          if (googleUser?.email) {
+            ensureGoogleAccessToken({
+              allowPopup: false,
+              forceRefresh: true,
+              loginHint: googleUser.email,
+            })
+              .then((res) => {
+                if (res.accessToken) setGoogleAccessToken(res.accessToken);
+              })
+              .catch(() => {});
+          }
         }}
         connection={sheetConnection}
         onUpdateConnection={(nextCfg) => {
