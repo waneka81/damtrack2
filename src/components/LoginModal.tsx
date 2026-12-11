@@ -52,7 +52,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
             DAMTrack Express
           </h1>
           <p className="mt-1.5 text-sm text-white/85 max-w-sm mx-auto">
-            Monitoring Distribusi Sepeda Motor Terintegrasi Google Sheets
+            Monitoring Distribusi Sepeda Motor Honda
           </p>
         </div>
       </div>
@@ -116,7 +116,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
           {/* Primary Google Sign-In */}
           <div className="glass-subsurface rounded-2xl p-4 text-center space-y-2.5">
             <p className="text-xs sm:text-[13px] font-bold text-slate-800">
-              Masuk dengan Akun Google untuk Memuat Data Google Sheets
+              Masuk dengan Akun Google
             </p>
             <div className="flex justify-center">
               <GoogleSignInButton

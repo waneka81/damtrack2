@@ -638,12 +638,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div
-              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-white/75 border border-slate-200/80 shrink-0"
+              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100/85 border border-slate-200/80 shrink-0"
               role="tablist"
               aria-label="Pilih Trip"
             >
               {tripsToRender.map((item, idx) => {
                 const isActive = idx === tripIndex;
+                const itemMetrics = getTripMetrics(item);
+                const buttonToneClass = !itemMetrics.hasStops
+                  ? isActive
+                    ? 'bg-slate-700 text-white shadow-sm hover:bg-slate-800'
+                    : 'bg-slate-200/70 text-slate-700 hover:bg-slate-700 hover:text-white'
+                  : !itemMetrics.isDeparted
+                  ? isActive
+                    ? 'bg-[#B91C24] text-white shadow-sm hover:bg-[#9E161D]'
+                    : 'bg-[#B91C24]/12 text-[#B91C24] hover:bg-[#B91C24] hover:text-white'
+                  : itemMetrics.isAllDelivered
+                  ? isActive
+                    ? 'bg-emerald-700 text-white shadow-sm hover:bg-emerald-800'
+                    : 'bg-emerald-700/12 text-emerald-700 hover:bg-emerald-700 hover:text-white'
+                  : isActive
+                  ? 'bg-sky-700 text-white shadow-sm hover:bg-sky-800'
+                  : 'bg-sky-700/12 text-sky-700 hover:bg-sky-700 hover:text-white';
+
                 return (
                   <button
                     key={item.id}
@@ -651,11 +668,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => handleScrollToTrip(item.id)}
-                    className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${
-                      isActive
-                        ? 'bg-[#B91C24] text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
-                    }`}
+                    className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${buttonToneClass}`}
                   >
                     {tripsToRender.length > 3 ? `T${idx + 1}` : `Trip ${idx + 1}`}
                   </button>
