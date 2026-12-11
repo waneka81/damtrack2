@@ -255,7 +255,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     armadaTrips && armadaTrips.length > 0 ? armadaTrips : [trip];
   const hasMultipleTrips = tripsToRender.length > 1;
 
-  const formattedDate = formatTripDate(trip.date);
+  const formattedDate = {
+    short: now.toLocaleDateString('id-ID', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }),
+    long: now.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }),
+  };
 
   const driverDisplayName = (() => {
     const rawTripDriver = trip.driverName?.trim();
@@ -625,7 +638,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className={`font-extrabold tracking-tight shrink-0 whitespace-nowrap ${tripTheme.tripTag}`}>
                 Trip {tripIndex + 1}
               </span>
-              {targetTrip.date && (
+              {targetTrip.date && targetTrip.date !== '-' && (
                 <>
                   <span className="text-slate-300 shrink-0" aria-hidden="true">
                     ·
