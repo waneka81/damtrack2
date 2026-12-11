@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn();
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'damtracking@gmail.com' ||
+        request.auth.token.email == 'waneka81@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+        )
+      );
+    }
+
+    function isValidPrimarySheetConfig(data) {
+      return data.keys().hasAll([
+          'spreadsheetId',
+          'spreadsheetTitle',
+          'jadwalSheet',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'spreadsheetId',
+          'spreadsheetTitle',
+          'webViewLink',
+          'jadwalSheet',
+          'unitSheet',
+          'logSheet',
+          'driverSheet',
+          'photoUploadWebAppUrl',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.spreadsheetId is string &&
+        data.spreadsheetId.size() >= 10 &&
+        data.spreadsheetId.size() <= 128 &&
+        data.spreadsheetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.spreadsheetTitle is string &&
+        data.spreadsheetTitle.size() >= 1 &&
+        data.spreadsheetTitle.size() <= 200 &&
+        (!('webViewLink' in data) || (data.webViewLink is string && data.webViewLink.size() <= 500)) &&
+        data.jadwalSheet is string &&
+        data.jadwalSheet.size() >= 1 &&
+        data.jadwalSheet.size() <= 120 &&
+        (!('unitSheet' in data) || (data.unitSheet is string && data.unitSheet.size() <= 120)) &&
+        (!('logSheet' in data) || (data.logSheet is string && data.logSheet.size() <= 120)) &&
+        (!('driverSheet' in data) || (data.driverSheet is string && data.driverSheet.size() <= 120)) &&
+        (!('photoUploadWebAppUrl' in data) || (data.photoUploadWebAppUrl is string && data.photoUploadWebAppUrl.size() <= 500 && data.photoUploadWebAppUrl.matches('^(|https://script\\.google\\.com/.+)$'))) &&
+        data.updatedByUid is string &&
+        isValidId(data.updatedByUid) &&
+        data.updatedByUid == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll([
+          'uid',
+          'label',
+          'active',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'label',
+          'active',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 100 &&
+        data.active is bool &&
+        data.createdByUid is string &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLiveFleetLocation(data) {
+      return data.keys().hasAll(['plate', 'lat', 'lng']) &&
+        data.keys().hasOnly(['plate', 'tripId', 'lat', 'lng', 'driverName', 'status', 'updatedAt']) &&
+        data.plate is string &&
+        data.plate.size() >= 1 &&
+        data.plate.size() <= 30 &&
+        (!('tripId' in data) || (data.tripId is string && data.tripId.size() <= 128)) &&
+        data.lat is number &&
+        data.lat >= -90.0 &&
+        data.lat <= 90.0 &&
+        data.lng is number &&
+        data.lng >= -180.0 &&
+        data.lng <= 180.0 &&
+        (!('driverName' in data) || (data.driverName is string && data.driverName.size() <= 100)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Centralized Google Sheet pointer (readable by all verified signed-in users, writable only by Admin)
+    match /appSettings/{settingId} {
+      allow get: if isVerifiedUser() && isValidId(settingId) && settingId == 'primarySheet';
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        settingId == 'primarySheet' &&
+        isValidPrimarySheetConfig(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        settingId == 'primarySheet' &&
+        isValidPrimarySheetConfig(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetId',
+          'spreadsheetTitle',
+          'webViewLink',
+          'jadwalSheet',
+          'unitSheet',
+          'logSheet',
+          'driverSheet',
+          'photoUploadWebAppUrl',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        settingId == 'primarySheet' &&
+        isAdmin();
+    }
+
+    // Admin registry (only bootstrapped owner can manage)
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        (request.auth.uid == adminUid || isBootstrappedAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isBootstrappedAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'label',
+          'active',
+          'updatedAt'
+        ]) &&
+        isBootstrappedAdmin();
+      allow delete: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        isBootstrappedAdmin();
+    }
+
+    // Real-time Fleet Location Tracking for OpenStreetMap
+    match /liveFleetLocations/{plateId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(plateId) &&
+        isValidLiveFleetLocation(incoming());
+      allow delete: if isAdmin();
+    }
+  }
+}

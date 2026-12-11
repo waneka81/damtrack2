@@ -1,0 +1,775 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { DeliveryTrip, DealerStop } from '../types/logistics';
+import {
+  Calendar,
+  Clock,
+  CheckCircle2,
+  Check,
+  Truck,
+  FileSpreadsheet,
+  ClipboardCheck,
+  RotateCcw,
+} from 'lucide-react';
+import { formatDateDDMMMYY } from '../utils/formatDuration';
+
+interface DashboardViewProps {
+  trip: DeliveryTrip;
+  armadaTrips?: DeliveryTrip[];
+  userRole?: 'driver' | 'admin' | 'public';
+  currentUser?: string;
+  googleUser?: {
+    displayName?: string | null;
+    email?: string | null;
+    photoURL?: string | null;
+  } | null;
+  onSelectDealer: (dealer: DealerStop, tripId?: string) => void;
+  onOpenMap?: (tripId?: string) => void;
+  onOpenDriverProfile: () => void;
+  onOpenSheetsSync: () => void;
+  onOpenWarehouseCheckout: (tripId?: string) => void;
+  onResetSimulation?: (tripId?: string) => void;
+}
+
+function truncateDealerNameByWord(name: string, maxChars: number): string {
+  const normalized = (name || '').trim().replace(/\s+/g, ' ');
+  if (normalized.length <= maxChars) return normalized;
+
+  const words = normalized.split(' ');
+  let result = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const candidate = `${result} ${words[i]}`;
+    if (candidate.length > maxChars) break;
+    result = candidate;
+  }
+  return result;
+}
+
+function formatTripDate(dateStr?: string): {
+  short: string;
+  long: string;
+  dateOnly: string;
+} {
+  if (!dateStr || dateStr === '-') {
+    return {
+      short: 'Belum ada tanggal',
+      long: 'Belum ada tanggal',
+      dateOnly: 'Belum ada tanggal',
+    };
+  }
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) {
+    const withoutWeekday = dateStr.replace(/^[A-Za-zÀ-ÿ]+,\s*/, '');
+    return {
+      short: dateStr,
+      long: dateStr,
+      dateOnly: withoutWeekday || dateStr,
+    };
+  }
+  return {
+    short: parsed.toLocaleDateString('id-ID', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }),
+    long: parsed.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }),
+    dateOnly: formatDateDDMMMYY(dateStr),
+  };
+}
+
+function getTripMetrics(targetTrip: DeliveryTrip) {
+  const completedStopsCount = targetTrip.stops.filter((s) => s.status === 'completed').length;
+  const completedUnits = targetTrip.stops
+    .filter((s) => s.status === 'completed')
+    .reduce((sum, s) => sum + s.qtyUnit, 0);
+
+  const hasStops = targetTrip.stops.length > 0;
+  const hasAnyStopStarted =
+    hasStops && targetTrip.stops.some((s) => s.status !== 'pending');
+  const isAllDelivered =
+    hasStops && targetTrip.stops.every((s) => s.status === 'completed');
+  const isDeparted =
+    hasStops && (targetTrip.originDepo.status === 'departed' || hasAnyStopStarted);
+  const isInTransit =
+    hasStops &&
+    !isAllDelivered &&
+    (hasAnyStopStarted || targetTrip.originDepo.status === 'departed');
+
+  const statusInfo: {
+    label: 'Depart' | 'Intransit' | 'Delivered';
+    textClass: string;
+    icon: 'delivered' | 'transit' | 'depart';
+  } = isAllDelivered
+    ? {
+        label: 'Delivered',
+        textClass: 'text-emerald-700',
+        icon: 'delivered',
+      }
+    : isInTransit
+    ? {
+        label: 'Intransit',
+        textClass: 'text-sky-700',
+        icon: 'transit',
+      }
+    : {
+        label: 'Depart',
+        textClass: isDeparted ? 'text-amber-700' : 'text-slate-600',
+        icon: 'depart',
+      };
+
+  return {
+    completedStopsCount,
+    completedUnits,
+    hasStops,
+    hasAnyStopStarted,
+    isAllDelivered,
+    isDeparted,
+    isInTransit,
+    statusInfo,
+  };
+}
+
+const TRIP_CARD_THEMES = [
+  {
+    sectionBg:
+      'bg-white/55 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-slate-200/60',
+    tripTag: 'text-slate-900',
+    progressCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-sky-50/55 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-slate-300/45',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-sky-300/80',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-sky-400/80 ring-1 ring-sky-200/70',
+  },
+  {
+    sectionBg:
+      'bg-[#FAF8F4]/58 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-stone-200/60',
+    tripTag: 'text-stone-900',
+    progressCard:
+      'bg-white/72 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-amber-50/45 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-stone-300/45',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-stone-300',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-stone-400/80 ring-1 ring-stone-200/70',
+  },
+  {
+    sectionBg:
+      'bg-[#F1F8F5]/58 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-emerald-200/50',
+    tripTag: 'text-emerald-950',
+    progressCard:
+      'bg-white/72 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-emerald-50/45 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-emerald-200/55',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-emerald-300/80',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-emerald-400/80 ring-1 ring-emerald-200/70',
+  },
+  {
+    sectionBg:
+      'bg-[#F2F4FA]/58 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-indigo-200/50',
+    tripTag: 'text-indigo-950',
+    progressCard:
+      'bg-white/72 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-indigo-50/45 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-indigo-200/55',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-indigo-300/80',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-indigo-400/80 ring-1 ring-indigo-200/70',
+  },
+] as const;
+
+type TripCardTheme = (typeof TRIP_CARD_THEMES)[number];
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  trip,
+  armadaTrips,
+  userRole = 'driver',
+  currentUser,
+  googleUser,
+  onSelectDealer,
+  onOpenDriverProfile,
+  onOpenSheetsSync,
+  onOpenWarehouseCheckout,
+  onResetSimulation,
+}) => {
+  const [now, setNow] = useState<Date>(() => new Date());
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const handleScrollToTrip = (targetTripId: string) => {
+    const container = scrollContainerRef.current;
+    const targetEl = document.getElementById(`trip-slide-${targetTripId}`);
+    if (container && targetEl) {
+      container.scrollTo({
+        top: targetEl.offsetTop,
+        behavior: 'smooth',
+      });
+    }
+  };
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const currentTimeText = now.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const currentHour = now.getHours();
+  const greetingText =
+    currentHour >= 4 && currentHour < 11
+      ? 'Selamat pagi'
+      : currentHour >= 11 && currentHour < 15
+      ? 'Selamat siang'
+      : currentHour >= 15 && currentHour < 18
+      ? 'Selamat sore'
+      : 'Selamat malam';
+
+  const tripsToRender =
+    armadaTrips && armadaTrips.length > 0 ? armadaTrips : [trip];
+  const hasMultipleTrips = tripsToRender.length > 1;
+
+  const formattedDate = formatTripDate(trip.date);
+
+  const driverDisplayName = (() => {
+    const rawTripDriver = trip.driverName?.trim();
+    if (
+      rawTripDriver &&
+      rawTripDriver !== '-' &&
+      rawTripDriver.toLowerCase() !== 'belum ada data driver'
+    ) {
+      return rawTripDriver;
+    }
+
+    const rawCurrentUser = currentUser?.trim();
+    if (
+      rawCurrentUser &&
+      rawCurrentUser !== '-' &&
+      rawCurrentUser.toLowerCase() !== 'pengguna' &&
+      rawCurrentUser.toLowerCase() !== 'pengguna google' &&
+      rawCurrentUser.toLowerCase() !== 'belum ada data driver'
+    ) {
+      return rawCurrentUser;
+    }
+
+    const googleName = googleUser?.displayName?.trim();
+    if (googleName) {
+      return googleName;
+    }
+
+    if (googleUser?.email) {
+      const emailPrefix = googleUser.email.split('@')[0]?.trim();
+      if (emailPrefix) {
+        return emailPrefix;
+      }
+    }
+
+    return 'Driver';
+  })();
+
+  const driverInitials = driverDisplayName
+    ? driverDisplayName
+        .split(' ')
+        .filter(Boolean)
+        .map((n) => n[0])
+        .join('')
+        .slice(0, 1)
+        .toUpperCase()
+    : 'D';
+
+  const driverPhoto = trip.driverPhotoUrl || googleUser?.photoURL || null;
+
+  const renderStatusSummary = (
+    targetTrip: DeliveryTrip,
+    metrics: ReturnType<typeof getTripMetrics>
+  ) => {
+    const totalStops = targetTrip.stops.length;
+    const completedCount = metrics.completedStopsCount;
+    const nextStop = targetTrip.stops.find((s) => s.status !== 'completed');
+
+    let statusText = 'Belum Ada Data Pengiriman';
+    let textClass = 'text-slate-600';
+    let Icon = Clock;
+
+    if (metrics.hasStops) {
+      if (!metrics.isDeparted) {
+        statusText = 'Belum Check Out Gudang';
+        textClass = 'text-[#B91C24]';
+        Icon = Truck;
+      } else if (metrics.isAllDelivered) {
+        statusText = `Delivered (${completedCount}/${totalStops} Selesai)`;
+        textClass = 'text-emerald-700';
+        Icon = CheckCircle2;
+      } else {
+        statusText = nextStop
+          ? `Intransit · ${completedCount}/${totalStops} Selesai`
+          : `Intransit (${completedCount}/${totalStops})`;
+        textClass = 'text-sky-700';
+        Icon = Truck;
+      }
+    }
+
+    return (
+      <div className="flex justify-center">
+        <div className="inline-flex items-center justify-center gap-1.5 py-0.5 text-center">
+          <span className="text-xs sm:text-sm font-bold text-slate-700">
+            Status:
+          </span>
+          <span className={`inline-flex items-center gap-1 text-xs sm:text-sm font-bold ${textClass}`}>
+            <Icon className="w-3.5 h-3.5 shrink-0" />
+            <span>{statusText}</span>
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  const renderProgressBlock = (
+    metrics: ReturnType<typeof getTripMetrics>,
+    tripTheme: TripCardTheme
+  ) => {
+    const step1Done = metrics.isDeparted || metrics.isInTransit || metrics.isAllDelivered;
+    const step2Active = metrics.isInTransit;
+    const step2Done = metrics.isAllDelivered;
+    const step3Done = metrics.isAllDelivered;
+
+    const progressDotIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+    return (
+      <div className={`w-full rounded-2xl border px-3.5 py-2.5 ${tripTheme.progressCard}`}>
+        <div className="relative">
+          {/* Connector track 1 -> 2 */}
+          <div
+            className="absolute top-[7.5px] left-[calc(16.666%+12px)] right-[calc(50%+12px)] flex items-center justify-between pointer-events-none"
+            aria-hidden="true"
+          >
+            {progressDotIndices.map((dotIdx) => {
+              const dotColor =
+                step2Done || step2Active
+                  ? 'bg-emerald-600'
+                  : step1Done && dotIdx < 5
+                  ? 'bg-amber-500'
+                  : 'bg-slate-300/85';
+              return (
+                <span
+                  key={dotIdx}
+                  className={`w-[3px] h-[3px] rounded-full shrink-0 transition-colors duration-200 ${dotColor}`}
+                />
+              );
+            })}
+          </div>
+
+          {/* Connector track 2 -> 3 */}
+          <div
+            className="absolute top-[7.5px] left-[calc(50%+12px)] right-[calc(16.666%+12px)] flex items-center justify-between pointer-events-none"
+            aria-hidden="true"
+          >
+            {progressDotIndices.map((dotIdx) => {
+              const dotColor = step3Done
+                ? 'bg-emerald-600'
+                : step2Active && dotIdx < 5
+                ? 'bg-sky-600'
+                : 'bg-slate-300/85';
+              return (
+                <span
+                  key={dotIdx}
+                  className={`w-[3px] h-[3px] rounded-full shrink-0 transition-colors duration-200 ${dotColor}`}
+                />
+              );
+            })}
+          </div>
+
+          <div className="relative grid grid-cols-3 items-start">
+            {/* Step 1: Departed */}
+            <div className="flex flex-col items-center text-center">
+              <div
+                className={`w-[18px] h-[18px] rounded-full flex items-center justify-center transition-colors ${
+                  step1Done
+                    ? step3Done || step2Active
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-amber-600 text-white ring-[3px] ring-amber-100'
+                    : 'bg-slate-200/85 text-slate-400'
+                }`}
+              >
+                {step1Done ? (
+                  <Check className="w-[11px] h-[11px]" strokeWidth={3} />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                )}
+              </div>
+              <span
+                className={`mt-1 text-xs leading-tight ${
+                  step1Done ? 'font-bold text-slate-900' : 'font-semibold text-slate-500'
+                }`}
+              >
+                Departed
+              </span>
+            </div>
+
+            {/* Step 2: Intransit */}
+            <div className="flex flex-col items-center text-center">
+              <div
+                className={`w-[18px] h-[18px] rounded-full flex items-center justify-center transition-colors ${
+                  step2Done
+                    ? 'bg-emerald-700 text-white'
+                    : step2Active
+                    ? 'bg-sky-700 text-white ring-[3px] ring-sky-100'
+                    : 'bg-slate-200/85 text-slate-500'
+                }`}
+              >
+                {step2Done ? (
+                  <Check className="w-[11px] h-[11px]" strokeWidth={3} />
+                ) : step2Active ? (
+                  <Truck className="w-[11px] h-[11px]" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                )}
+              </div>
+              <span
+                className={`mt-1 text-xs leading-tight ${
+                  step2Done
+                    ? 'font-bold text-slate-900'
+                    : step2Active
+                    ? 'font-bold text-sky-800'
+                    : 'font-semibold text-slate-500'
+                }`}
+              >
+                Intransit
+              </span>
+            </div>
+
+            {/* Step 3: Delivered */}
+            <div className="flex flex-col items-center text-center">
+              <div
+                className={`w-[18px] h-[18px] rounded-full flex items-center justify-center transition-colors ${
+                  step3Done
+                    ? 'bg-emerald-700 text-white ring-[3px] ring-emerald-100'
+                    : 'bg-slate-200/85 text-slate-500'
+                }`}
+              >
+                {step3Done ? (
+                  <Check className="w-[11px] h-[11px]" strokeWidth={3} />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                )}
+              </div>
+              <span
+                className={`mt-1 text-xs leading-tight ${
+                  step3Done ? 'font-bold text-slate-900' : 'font-semibold text-slate-500'
+                }`}
+              >
+                Delivered
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+
+
+  const renderActionButtons = (
+    targetTrip: DeliveryTrip,
+    metrics: ReturnType<typeof getTripMetrics>
+  ) => {
+    const hasStops = targetTrip.stops.length > 0;
+    const completedCount = metrics.completedStopsCount;
+    const totalStops = targetTrip.stops.length;
+    const nextStop = targetTrip.stops.find((s) => s.status !== 'completed') || targetTrip.stops[0];
+    const showResetBtn = Boolean(onResetSimulation) && hasStops;
+
+    return (
+      <div className="space-y-2.5 pt-1">
+        {!hasStops ? (
+          <div className="glass-panel rounded-2xl border border-dashed border-slate-300/90 p-6 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/12 border border-emerald-500/20 text-emerald-700 flex items-center justify-center mx-auto">
+              <FileSpreadsheet className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                Belum Ada Data Pengiriman dari Google Sheet
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                Hubungkan dan tarik jadwal pengiriman dari Google Sheet untuk menampilkan tombol aksi.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSheetsSync}
+              className="inline-flex items-center gap-2 min-h-[48px] px-5 py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm rounded-xl cursor-pointer transition-colors shadow-md"
+            >
+              <FileSpreadsheet className="w-5 h-5" />
+              <span>Hubungkan &amp; Tarik Data Google Sheet</span>
+            </button>
+          </div>
+        ) : (
+          <div className="w-full flex-1 flex flex-col items-center justify-center gap-3 py-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (!metrics.isDeparted) {
+                  onOpenWarehouseCheckout(targetTrip.id);
+                } else if (!metrics.isAllDelivered && nextStop) {
+                  onSelectDealer(nextStop, targetTrip.id);
+                } else {
+                  onOpenDriverProfile();
+                }
+              }}
+              className={`w-40 h-40 sm:w-48 sm:h-48 rounded-full p-4 text-center transition-all cursor-pointer flex flex-col items-center justify-center shadow-xl hover:shadow-2xl active:scale-95 text-white mx-auto ${
+                !metrics.isDeparted
+                  ? 'bg-[#B91C24] hover:bg-[#9E161D]'
+                  : metrics.isAllDelivered
+                  ? 'bg-emerald-700 hover:bg-emerald-800'
+                  : 'bg-sky-700 hover:bg-sky-800'
+              }`}
+            >
+              {!metrics.isDeparted ? (
+                <>
+                  <Truck className="w-8 h-8 sm:w-10 sm:h-10 mb-1.5 text-white" />
+                  <div className="text-sm sm:text-base font-extrabold text-white leading-tight text-center">
+                    <div>Belum</div>
+                    <div>Check Out</div>
+                  </div>
+                </>
+              ) : metrics.isAllDelivered ? (
+                <>
+                  <CheckCircle2 className="w-8 h-8 sm:w-10 sm:h-10 mb-1.5 text-white" />
+                  <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-full mb-1 bg-black/25 text-white">
+                    <span>
+                      {completedCount} / {totalStops} Selesai
+                    </span>
+                  </span>
+                  <div className="text-sm sm:text-base font-extrabold text-white leading-tight text-center">
+                    <div>Serah Terima</div>
+                    <div>Dealer</div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <ClipboardCheck className="w-8 h-8 sm:w-10 sm:h-10 mb-1.5 text-white" />
+                  <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-full mb-1 bg-black/25 text-white">
+                    <span>
+                      {completedCount} / {totalStops} Selesai
+                    </span>
+                  </span>
+                  <div className="text-sm sm:text-base font-extrabold text-white leading-tight text-center">
+                    <div>Serah Terima</div>
+                    <div>Dealer</div>
+                  </div>
+                </>
+              )}
+            </button>
+
+            {showResetBtn && (
+              <button
+                type="button"
+                onClick={() => onResetSimulation?.(targetTrip.id)}
+                title="Reset status & check out untuk simulasi ulang"
+                aria-label="Reset status & check out"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-300/90 bg-white/85 hover:bg-white text-[11px] font-semibold text-slate-600 hover:text-slate-900 shadow-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                <span>Reset Simulasi</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderTripSection = (
+    targetTrip: DeliveryTrip,
+    tripIndex: number,
+    showTripHeader: boolean
+  ) => {
+    const metrics = getTripMetrics(targetTrip);
+    const tripTheme = TRIP_CARD_THEMES[tripIndex % TRIP_CARD_THEMES.length];
+
+    return (
+      <section
+        key={targetTrip.id}
+        id={`trip-section-${targetTrip.id}`}
+        className="flex-1 flex flex-col space-y-2.5"
+      >
+        {showTripHeader && (
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/70 min-w-0 flex-nowrap">
+            <div className="flex items-center gap-2 min-w-0 flex-1 flex-nowrap overflow-hidden text-xs sm:text-sm">
+              <span className={`font-extrabold tracking-tight shrink-0 whitespace-nowrap ${tripTheme.tripTag}`}>
+                Trip {tripIndex + 1}
+              </span>
+              {targetTrip.date && (
+                <>
+                  <span className="text-slate-300 shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0 tabular-nums">
+                    {formatTripDate(targetTrip.date).dateOnly}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div
+              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-white/75 border border-slate-200/80 shrink-0"
+              role="tablist"
+              aria-label="Pilih Trip"
+            >
+              {tripsToRender.map((item, idx) => {
+                const isActive = idx === tripIndex;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleScrollToTrip(item.id)}
+                    className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${
+                      isActive
+                        ? 'bg-[#B91C24] text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
+                    }`}
+                  >
+                    {tripsToRender.length > 3 ? `T${idx + 1}` : `Trip ${idx + 1}`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {renderStatusSummary(targetTrip, metrics)}
+        {renderProgressBlock(metrics, tripTheme)}
+        <div className="flex-1 flex flex-col justify-center">
+          {renderActionButtons(targetTrip, metrics)}
+        </div>
+      </section>
+    );
+  };
+
+  return (
+    <div className="w-full flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* Static Header: Date & Time Strip + Overlapping Driver Identity Card */}
+      <div className="shrink-0 relative z-20">
+        {/* Frosted Crimson Date & Time Strip */}
+        <div className="w-full glass-header-bar pt-0 pb-6 px-3 sm:px-6 relative overflow-hidden">
+          <div
+            className="pointer-events-none absolute -top-10 right-12 w-44 h-44 rounded-full bg-white/10 blur-2xl"
+            aria-hidden="true"
+          />
+          <div className="w-full max-w-6xl mx-auto flex justify-center relative z-10">
+            <div className="inline-flex items-center justify-center gap-2.5 px-3.5 py-1 rounded-xl bg-slate-950/20 backdrop-blur-md border border-white/20 text-white text-xs font-medium whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-white/85 shrink-0" />
+                <span className="sm:hidden">{formattedDate.short}</span>
+                <span className="hidden sm:inline">{formattedDate.long}</span>
+              </span>
+              <span className="h-3.5 w-px bg-white/25 shrink-0" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-white/95 tabular-nums">
+                <Clock className="w-3.5 h-3.5 text-white/85 shrink-0" />
+                <span>{currentTimeText} WIB</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Driver Identity Frosted Glass Card Overlapping Curved Band */}
+        <div className="w-full max-w-6xl mx-auto px-3 sm:px-5 -mt-4 pb-2 relative z-10">
+          <div className="bg-white/98 backdrop-blur-md rounded-2xl px-3.5 py-3 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2.5 shadow-md border border-slate-200/80">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={onOpenDriverProfile}
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden shrink-0 cursor-pointer hover:opacity-90 transition-opacity bg-slate-800 text-white font-display font-bold text-base flex items-center justify-center border-2 border-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24]"
+                title="Lihat Profil Pengemudi"
+              >
+                {driverPhoto ? (
+                  <img
+                    src={driverPhoto}
+                    alt={driverDisplayName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full rounded-full object-cover block"
+                  />
+                ) : (
+                  <span>{driverInitials}</span>
+                )}
+              </button>
+
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <h1 className="text-slate-900 text-sm sm:text-base leading-tight truncate">
+                  <span className="italic font-medium text-slate-600">{greetingText},</span>{' '}
+                  <button
+                    type="button"
+                    onClick={onOpenDriverProfile}
+                    className="not-italic font-bold text-slate-900 hover:text-[#B91C24] transition-colors cursor-pointer inline p-0 m-0 bg-transparent text-left"
+                    title="Lihat Profil Pengemudi"
+                  >
+                    {driverDisplayName}
+                  </button>
+                </h1>
+                <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden text-[11px] sm:text-xs text-slate-600">
+                  <span className="font-mono font-bold text-slate-800 shrink-0 whitespace-nowrap tabular-nums">
+                    {trip.vehiclePlate}
+                  </span>
+                  <span className="text-slate-300 shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-medium truncate min-w-0 flex-1" title={trip.expeditionName}>
+                    {trip.expeditionName}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Scrollable Trip Content Sections (1 full viewport per Trip) */}
+      <div
+        ref={scrollContainerRef}
+        className={`relative w-full flex-1 min-h-0 overflow-y-auto ${
+          hasMultipleTrips ? 'snap-y snap-mandatory scroll-smooth' : ''
+        }`}
+      >
+        {tripsToRender.map((t, idx) => (
+          <div
+            key={t.id}
+            id={`trip-slide-${t.id}`}
+            className={`w-full max-w-6xl mx-auto px-3 sm:px-5 pt-1.5 pb-4 min-h-full flex flex-col ${
+              hasMultipleTrips ? 'snap-start snap-always' : ''
+            }`}
+          >
+            {renderTripSection(t, idx, hasMultipleTrips)}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};

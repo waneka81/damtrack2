@@ -1,0 +1,10 @@
+{
+  "name": "Remix DAMTrack Express - Sistem Monitoring Pengiriman Motor Simple",
+  "description": "Sistem pelacakan pengiriman sepeda motor antar-dealer dengan multi-stop tracking, konfirmasi serah terima digital, integrasi peta GPS, dan pemantauan armada real-time.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

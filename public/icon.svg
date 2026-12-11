@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D1222B" />
+      <stop offset="55%" stop-color="#B91C24" />
+      <stop offset="100%" stop-color="#860F18" />
+    </linearGradient>
+    <linearGradient id="glassShine" x1="64" y1="24" x2="360" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect width="512" height="512" rx="112" fill="url(#glassShine)" />
+  <g stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M292 324V156c0-13.255-10.745-24-24-24H104c-13.255 0-24 10.745-24 24v168c0 13.255 10.745 24 24 24h16" />
+    <path d="M292 188h82.5c7.2 0 14 3.2 18.6 8.8l35.4 43.2c2.9 3.6 4.5 8.1 4.5 12.8V324c0 13.255-10.745 24-24 24h-15" />
+    <path d="M196 348h118" />
+    <circle cx="158" cy="348" r="36" fill="#99151C" />
+    <circle cx="356" cy="348" r="36" fill="#99151C" />
+    <path d="M292 248h140" />
+  </g>
+</svg>

@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "PrimarySheetConfig": {
+      "title": "PrimarySheetConfig",
+      "description": "Konfigurasi Google Sheet utama perusahaan yang disimpan terpusat agar semua driver otomatis terhubung saat login.",
+      "type": "object",
+      "properties": {
+        "spreadsheetId": {
+          "type": "string",
+          "description": "ID unik Google Spreadsheet utama.",
+          "minLength": 10,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "description": "Judul file Google Spreadsheet.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "webViewLink": {
+          "type": "string",
+          "description": "Tautan langsung ke Google Spreadsheet.",
+          "maxLength": 500
+        },
+        "jadwalSheet": {
+          "type": "string",
+          "description": "Nama tab jadwal pengiriman.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "unitSheet": {
+          "type": "string",
+          "description": "Nama tab daftar unit motor.",
+          "maxLength": 120
+        },
+        "logSheet": {
+          "type": "string",
+          "description": "Nama tab log serah terima.",
+          "maxLength": 120
+        },
+        "driverSheet": {
+          "type": "string",
+          "description": "Nama tab mapping email driver (Master_Driver).",
+          "maxLength": 120
+        },
+        "photoUploadWebAppUrl": {
+          "type": "string",
+          "description": "URL Google Apps Script Web App pemilik Drive pusat untuk arsip foto Check Out & Serah Terima.",
+          "maxLength": 500,
+          "pattern": "^(|https://script\\.google\\.com/.+)$"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID admin yang terakhir memperbarui konfigurasi.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat pertama dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat terakhir diperbarui."
+        }
+      },
+      "required": [
+        "spreadsheetId",
+        "spreadsheetTitle",
+        "jadwalSheet",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Daftar UID admin yang diizinkan mengubah konfigurasi Google Sheet pusat.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Nama tampilan atau peran admin.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Status aktif hak admin."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID pembuat entri admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat diperbarui."
+        }
+      },
+      "required": [
+        "uid",
+        "label",
+        "active",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveFleetLocation": {
+      "title": "LiveFleetLocation",
+      "description": "Koordinat GPS aktual truk armada secara real-time.",
+      "type": "object",
+      "properties": {
+        "plate": {
+          "type": "string",
+          "description": "Nomor polisi armada.",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "tripId": {
+          "type": "string",
+          "description": "ID trip yang sedang berjalan.",
+          "maxLength": 128
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude GPS aktual."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude GPS aktual."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Nama pengemudi armada.",
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "description": "Status perjalanan armada.",
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat lokasi diperbarui."
+        }
+      },
+      "required": [
+        "plate",
+        "lat",
+        "lng"
+      ]
+    }
+  },
+  "firestore": {
+    "/appSettings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/PrimarySheetConfig"
+      },
+      "description": "Dokumen konfigurasi terpusat (settingId = primarySheet) untuk pointer Google Sheet utama perusahaan."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Dokumen hak akses admin pengelola konfigurasi terpusat."
+    },
+    "/liveFleetLocations/{plateId}": {
+      "schema": {
+        "$ref": "#/entities/LiveFleetLocation"
+      },
+      "description": "Posisi GPS aktual armada secara real-time untuk pemantauan rute OpenStreetMap."
+    }
+  }
+}
