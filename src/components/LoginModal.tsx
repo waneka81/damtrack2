@@ -45,8 +45,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
           aria-hidden="true"
         />
         <div className="relative z-10 max-w-md mx-auto">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-white/95 backdrop-blur-md text-[#B91C24] shadow-[0_10px_28px_rgba(0,0,0,0.18)] border border-white mb-3.5">
-            <Truck className="w-8 h-8" strokeWidth={2.2} />
+          <div className="inline-flex items-center justify-center w-16 h-16 sm:w-[72px] sm:h-[72px] mx-auto mb-3">
+            <img
+              src="/logo-daya.png"
+              alt="Logo DAYA"
+              className="w-full h-full object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.24)]"
+            />
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white text-balance">
             DAMTrack Express

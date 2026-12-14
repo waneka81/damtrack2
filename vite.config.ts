@@ -13,6 +13,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         useCredentials: true,
         includeAssets: [
+          'logo-daya.png',
           'icon.svg',
           'apple-touch-icon.png',
           'pwa-192x192.png',

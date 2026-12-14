@@ -1,6 +1,6 @@
 import React from 'react';
 import { UserRole, RouteAlert } from '../types/logistics';
-import { Truck, LogOut, LogIn, FileSpreadsheet } from 'lucide-react';
+import { LogOut, LogIn, FileSpreadsheet } from 'lucide-react';
 import { NotificationCenter } from './NotificationCenter';
 
 interface HeaderNavProps {
@@ -35,9 +35,11 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
           onClick={() => onChangeTab(userRole === 'public' ? 'public' : 'dashboard')}
           className="flex items-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0 select-none text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-xl py-1"
         >
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/95 backdrop-blur-md text-[#B91C24] flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.14)] border border-white shrink-0">
-            <Truck className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.2} />
-          </div>
+          <img
+            src="/logo-daya.png"
+            alt="Logo DAYA"
+            className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.22)]"
+          />
           <span className="font-display text-[15px] sm:text-lg font-extrabold tracking-tight text-white truncate">
             DAMTrack Express
           </span>
