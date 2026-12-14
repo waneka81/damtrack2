@@ -11,6 +11,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { formatDateDDMMMYY } from '../utils/formatDuration';
+import { getTripMetrics, TripStatusMetrics } from '../utils/deliveryStatus';
 
 interface DashboardViewProps {
   trip: DeliveryTrip;
@@ -79,58 +80,6 @@ function formatTripDate(dateStr?: string): {
       year: 'numeric',
     }),
     dateOnly: formatDateDDMMMYY(dateStr),
-  };
-}
-
-function getTripMetrics(targetTrip: DeliveryTrip) {
-  const completedStopsCount = targetTrip.stops.filter((s) => s.status === 'completed').length;
-  const completedUnits = targetTrip.stops
-    .filter((s) => s.status === 'completed')
-    .reduce((sum, s) => sum + s.qtyUnit, 0);
-
-  const hasStops = targetTrip.stops.length > 0;
-  const hasAnyStopStarted =
-    hasStops && targetTrip.stops.some((s) => s.status !== 'pending');
-  const isAllDelivered =
-    hasStops && targetTrip.stops.every((s) => s.status === 'completed');
-  const isDeparted =
-    hasStops && (targetTrip.originDepo.status === 'departed' || hasAnyStopStarted);
-  const isInTransit =
-    hasStops &&
-    !isAllDelivered &&
-    (hasAnyStopStarted || targetTrip.originDepo.status === 'departed');
-
-  const statusInfo: {
-    label: 'Depart' | 'Intransit' | 'Delivered';
-    textClass: string;
-    icon: 'delivered' | 'transit' | 'depart';
-  } = isAllDelivered
-    ? {
-        label: 'Delivered',
-        textClass: 'text-emerald-700',
-        icon: 'delivered',
-      }
-    : isInTransit
-    ? {
-        label: 'Intransit',
-        textClass: 'text-sky-700',
-        icon: 'transit',
-      }
-    : {
-        label: 'Depart',
-        textClass: isDeparted ? 'text-amber-700' : 'text-slate-600',
-        icon: 'depart',
-      };
-
-  return {
-    completedStopsCount,
-    completedUnits,
-    hasStops,
-    hasAnyStopStarted,
-    isAllDelivered,
-    isDeparted,
-    isInTransit,
-    statusInfo,
   };
 }
 
@@ -319,34 +268,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const driverPhoto = trip.driverPhotoUrl || googleUser?.photoURL || null;
 
   const renderStatusSummary = (
-    targetTrip: DeliveryTrip,
-    metrics: ReturnType<typeof getTripMetrics>
+    _targetTrip: DeliveryTrip,
+    metrics: TripStatusMetrics
   ) => {
-    const totalStops = targetTrip.stops.length;
-    const completedCount = metrics.completedStopsCount;
-    const nextStop = targetTrip.stops.find((s) => s.status !== 'completed');
-
-    let statusText = 'Belum Ada Data Pengiriman';
-    let textClass = 'text-slate-600';
-    let Icon = Clock;
-
-    if (metrics.hasStops) {
-      if (!metrics.isDeparted) {
-        statusText = 'Belum Check Out Gudang';
-        textClass = 'text-[#B91C24]';
-        Icon = Truck;
-      } else if (metrics.isAllDelivered) {
-        statusText = `Delivered (${completedCount}/${totalStops} Selesai)`;
-        textClass = 'text-emerald-700';
-        Icon = CheckCircle2;
-      } else {
-        statusText = nextStop
-          ? `Intransit · ${completedCount}/${totalStops} Selesai`
-          : `Intransit (${completedCount}/${totalStops})`;
-        textClass = 'text-sky-700';
-        Icon = Truck;
-      }
-    }
+    const Icon =
+      metrics.statusInfo.kind === 'completed'
+        ? CheckCircle2
+        : metrics.statusInfo.kind === 'empty'
+        ? Clock
+        : Truck;
 
     return (
       <div className="flex justify-center">
@@ -354,9 +284,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <span className="text-xs sm:text-sm font-bold text-slate-700">
             Status:
           </span>
-          <span className={`inline-flex items-center gap-1 text-xs sm:text-sm font-bold ${textClass}`}>
+          <span
+            className={`inline-flex items-center gap-1 text-xs sm:text-sm font-bold ${metrics.statusInfo.textClass}`}
+          >
             <Icon className="w-3.5 h-3.5 shrink-0" />
-            <span>{statusText}</span>
+            <span>{metrics.statusInfo.summaryText}</span>
           </span>
         </div>
       </div>
@@ -364,7 +296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const renderProgressBlock = (
-    metrics: ReturnType<typeof getTripMetrics>,
+    metrics: TripStatusMetrics,
     tripTheme: TripCardTheme
   ) => {
     const step1Done = metrics.isDeparted || metrics.isInTransit || metrics.isAllDelivered;
@@ -510,7 +442,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const renderActionButtons = (
     targetTrip: DeliveryTrip,
-    metrics: ReturnType<typeof getTripMetrics>
+    metrics: TripStatusMetrics
   ) => {
     const hasStops = targetTrip.stops.length > 0;
     const completedCount = metrics.completedStopsCount;
@@ -543,62 +475,82 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="w-full flex-1 flex flex-col items-center justify-center gap-3 py-1">
-            <button
-              type="button"
-              onClick={() => {
-                if (!metrics.isDeparted) {
-                  onOpenWarehouseCheckout(targetTrip.id);
-                } else if (!metrics.isAllDelivered && nextStop) {
-                  onSelectDealer(nextStop, targetTrip.id);
-                } else {
-                  onOpenDriverProfile();
-                }
-              }}
-              className={`w-40 h-40 sm:w-48 sm:h-48 rounded-full p-4 text-center transition-all cursor-pointer flex flex-col items-center justify-center shadow-xl hover:shadow-2xl active:scale-95 text-white mx-auto ${
-                !metrics.isDeparted
-                  ? 'bg-[#B91C24] hover:bg-[#9E161D]'
-                  : metrics.isAllDelivered
-                  ? 'bg-emerald-700 hover:bg-emerald-800'
-                  : 'bg-sky-700 hover:bg-sky-800'
-              }`}
-            >
-              {!metrics.isDeparted ? (
-                <>
-                  <Truck className="w-8 h-8 sm:w-10 sm:h-10 mb-1.5 text-white" />
-                  <div className="text-sm sm:text-base font-extrabold text-white leading-tight text-center">
-                    <div>Belum</div>
-                    <div>Check Out</div>
+          <div className="w-full flex-1 flex flex-col items-center justify-center gap-4 py-2">
+            {/* Machined Outer Bezel & Recessed Button Socket */}
+            <div className="tactile-push-bezel rounded-full p-2 sm:p-2.5 mx-auto">
+              <div className="tactile-push-well rounded-full p-[3px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!metrics.isDeparted) {
+                      onOpenWarehouseCheckout(targetTrip.id);
+                    } else if (!metrics.isAllDelivered && nextStop) {
+                      onSelectDealer(nextStop, targetTrip.id);
+                    } else {
+                      onOpenDriverProfile();
+                    }
+                  }}
+                  className={`tactile-push-btn relative w-40 h-40 sm:w-48 sm:h-48 rounded-full p-4 text-center cursor-pointer flex flex-col items-center justify-center text-white overflow-hidden select-none focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-offset-2 ${
+                    !metrics.isDeparted
+                      ? 'tactile-btn-crimson focus-visible:ring-[#B91C24]/50'
+                      : metrics.isAllDelivered
+                      ? 'tactile-btn-emerald focus-visible:ring-emerald-600/50'
+                      : 'tactile-btn-sky focus-visible:ring-sky-600/50'
+                  }`}
+                >
+                  {/* Specular upper cap gloss */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1.5 inset-x-4 h-[46%] rounded-t-full bg-gradient-to-b from-white/25 via-white/5 to-transparent"
+                  />
+                  {/* Inner precision chamfer groove */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-2 rounded-full border border-white/22 shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)]"
+                  />
+
+                  <div className="relative z-10 flex flex-col items-center justify-center">
+                    {!metrics.isDeparted ? (
+                      <>
+                        <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-black/15 border border-white/20 shadow-[inset_0_1px_2px_rgba(0,0,0,0.22)] flex items-center justify-center mb-2">
+                          <Truck className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.3)]" />
+                        </div>
+                        <div className="text-sm sm:text-base font-extrabold text-white leading-tight tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]">
+                          <div>Belum</div>
+                          <div>Check Out</div>
+                        </div>
+                      </>
+                    ) : metrics.isAllDelivered ? (
+                      <>
+                        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-black/15 border border-white/20 shadow-[inset_0_1px_2px_rgba(0,0,0,0.22)] flex items-center justify-center mb-1.5">
+                          <CheckCircle2 className="w-6 h-6 text-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.3)]" />
+                        </div>
+                        <span className="text-[11px] sm:text-xs font-bold tabular-nums text-white/90 tracking-tight mb-0.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.28)]">
+                          {completedCount} / {totalStops} Selesai
+                        </span>
+                        <div className="text-sm sm:text-base font-extrabold text-white leading-tight tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]">
+                          <div>Serah Terima</div>
+                          <div>Dealer</div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-black/15 border border-white/20 shadow-[inset_0_1px_2px_rgba(0,0,0,0.22)] flex items-center justify-center mb-1.5">
+                          <ClipboardCheck className="w-6 h-6 text-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.3)]" />
+                        </div>
+                        <span className="text-[11px] sm:text-xs font-bold tabular-nums text-white/90 tracking-tight mb-0.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.28)]">
+                          {completedCount} / {totalStops} Selesai
+                        </span>
+                        <div className="text-sm sm:text-base font-extrabold text-white leading-tight tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]">
+                          <div>Serah Terima</div>
+                          <div>Dealer</div>
+                        </div>
+                      </>
+                    )}
                   </div>
-                </>
-              ) : metrics.isAllDelivered ? (
-                <>
-                  <CheckCircle2 className="w-8 h-8 sm:w-10 sm:h-10 mb-1.5 text-white" />
-                  <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-full mb-1 bg-black/25 text-white">
-                    <span>
-                      {completedCount} / {totalStops} Selesai
-                    </span>
-                  </span>
-                  <div className="text-sm sm:text-base font-extrabold text-white leading-tight text-center">
-                    <div>Serah Terima</div>
-                    <div>Dealer</div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <ClipboardCheck className="w-8 h-8 sm:w-10 sm:h-10 mb-1.5 text-white" />
-                  <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-full mb-1 bg-black/25 text-white">
-                    <span>
-                      {completedCount} / {totalStops} Selesai
-                    </span>
-                  </span>
-                  <div className="text-sm sm:text-base font-extrabold text-white leading-tight text-center">
-                    <div>Serah Terima</div>
-                    <div>Dealer</div>
-                  </div>
-                </>
-              )}
-            </button>
+                </button>
+              </div>
+            </div>
 
             {showResetBtn && (
               <button
@@ -606,9 +558,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => onResetSimulation?.(targetTrip.id)}
                 title="Reset status & check out untuk simulasi ulang"
                 aria-label="Reset status & check out"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-300/90 bg-white/85 hover:bg-white text-[11px] font-semibold text-slate-600 hover:text-slate-900 shadow-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-300/90 bg-white/90 hover:bg-white text-[11px] font-bold text-slate-600 hover:text-slate-900 shadow-[0_2px_0_rgba(148,163,184,0.45),0_4px_10px_rgba(15,23,42,0.06)] active:translate-y-[1px] active:shadow-[0_1px_0_rgba(148,163,184,0.45)] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
               >
-                <RotateCcw className="w-3 h-3 shrink-0" />
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                 <span>Reset Simulasi</span>
               </button>
             )}

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { User } from 'firebase/auth';
 import { CheckCircle2 } from 'lucide-react';
 import {
@@ -70,6 +70,7 @@ import {
   computeLeadTimeFromCheckout,
   computeEtaTime,
 } from './utils/formatDuration';
+import { getTripMetrics } from './utils/deliveryStatus';
 import { publishLiveTruckLocation } from './services/liveFleetService';
 
 type ActiveTab = 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public';
@@ -326,6 +327,10 @@ export default function App() {
     } catch {}
     return 'dashboard';
   });
+  const [detailReturnTab, setDetailReturnTab] = useState<ActiveTab>('dashboard');
+  const [expandedProfileTrips, setExpandedProfileTrips] = useState<Record<string, boolean>>({});
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const profileScrollTopRef = useRef<number>(0);
   const [selectedDealerId, setSelectedDealerId] = useState<string>(
     trip.stops[0]?.id || ''
   );
@@ -930,6 +935,9 @@ export default function App() {
     setIsLoggedIn(false);
     setUserRole('driver');
     setCurrentTab('dashboard');
+    setDetailReturnTab('dashboard');
+    setExpandedProfileTrips({});
+    profileScrollTopRef.current = 0;
     setTruckTrips([]);
     setActiveTripId('');
     setSelectedDealerId('');
@@ -1019,16 +1027,24 @@ export default function App() {
     };
   }, [isLoggedIn, userRole, currentUser, googleUser]);
 
-  const handleSelectDealer = (dealer: DealerStop, tripId?: string) => {
+  const handleSelectDealer = (
+    dealer: DealerStop,
+    tripId?: string,
+    returnTab?: ActiveTab
+  ) => {
+    if (currentTab === 'profile' && mainScrollRef.current) {
+      profileScrollTopRef.current = mainScrollRef.current.scrollTop;
+    }
     if (tripId) {
       setActiveTripId(tripId);
     }
+    setDetailReturnTab(returnTab ?? (currentTab !== 'detail' ? currentTab : 'dashboard'));
     setSelectedDealerId(dealer.id);
     setCurrentTab('detail');
   };
 
   const handleConfirmHandover = (dealerId: string, confirmationData: HandoverConfirmation) => {
-    if (trip.originDepo.status !== 'departed') {
+    if (!getTripMetrics(trip).isDeparted) {
       showToast('⚠️ Lakukan Check Out Gudang terlebih dahulu sebelum serah terima dealer!');
       return;
     }
@@ -1062,21 +1078,21 @@ export default function App() {
           units: currentStop.units.map((u) => ({ ...u, status: 'received' })),
         };
 
-        if (stopIndex + 1 < updatedStops.length) {
-          if (updatedStops[stopIndex + 1].status === 'pending') {
-            updatedStops[stopIndex + 1] = {
-              ...updatedStops[stopIndex + 1],
-              status: 'arrived',
-              actionTime: confirmationData.confirmedTime,
-            };
-          }
-        }
+        const finalizedStops = updatedStops.map((s, idx) =>
+          idx !== stopIndex && s.status !== 'completed'
+            ? { ...s, status: 'in_transit' as const }
+            : s
+        );
 
-        const allCompleted = updatedStops.every((s) => s.status === 'completed');
+        const allCompleted = finalizedStops.every((s) => s.status === 'completed');
 
         return {
           ...prevTrip,
-          stops: updatedStops,
+          originDepo: {
+            ...prevTrip.originDepo,
+            status: 'departed',
+          },
+          stops: finalizedStops,
           overallStatus: isLastStop || allCompleted ? 'completed' : 'in_progress',
           completedTime: isLastStop || allCompleted ? confirmationData.confirmedTime : undefined,
           currentStopIndex: isLastStop ? stopIndex : stopIndex + 1,
@@ -1343,11 +1359,10 @@ export default function App() {
     setTruckTrips((prevTrips) =>
       prevTrips.map((prevTrip) => {
         if (prevTrip.id !== targetTrip.id) return prevTrip;
-        const hasActiveOrDone = prevTrip.stops.some((s) => s.status !== 'pending');
-        const updatedStops = prevTrip.stops.map((s, idx) => {
+        const updatedStops = prevTrip.stops.map((s) => {
           const computedEta = computeEtaTime(departureTime, s.standardTravelDuration);
           const nextEta = computedEta || s.eta;
-          if (!hasActiveOrDone && idx === 0) {
+          if (s.status === 'pending') {
             return { ...s, status: 'in_transit' as const, eta: nextEta };
           }
           return computedEta ? { ...s, eta: nextEta } : s;
@@ -1668,6 +1683,9 @@ export default function App() {
   };
 
   const navigateToTab = (tab: ActiveTab) => {
+    if (currentTab === 'profile' && tab !== 'profile' && mainScrollRef.current) {
+      profileScrollTopRef.current = mainScrollRef.current.scrollTop;
+    }
     if (userRole === 'public') {
       setCurrentTab(tab === 'map' ? 'map' : 'public');
       return;
@@ -1677,11 +1695,34 @@ export default function App() {
       return;
     }
     if (tab === 'detail') {
+      if (currentTab !== 'detail') {
+        setDetailReturnTab(currentTab);
+      }
       const nextStop = trip.stops.find((s) => s.status !== 'completed') || trip.stops[0];
       if (!selectedDealerId && nextStop) setSelectedDealerId(nextStop.id);
     }
     setCurrentTab(tab);
   };
+
+  useLayoutEffect(() => {
+    const mainEl = mainScrollRef.current;
+    if (!mainEl) return;
+
+    if (currentTab === 'profile') {
+      const savedTop = profileScrollTopRef.current;
+      mainEl.scrollTop = savedTop;
+      const rafId = window.requestAnimationFrame(() => {
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop = savedTop;
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+
+    if (currentTab === 'detail') {
+      mainEl.scrollTop = 0;
+    }
+  }, [currentTab]);
 
   useEffect(() => {
     if (userRole === 'public' && currentTab !== 'public' && currentTab !== 'map') {
@@ -1743,6 +1784,12 @@ export default function App() {
       />
 
       <main
+        ref={mainScrollRef}
+        onScroll={(e) => {
+          if (currentTab === 'profile') {
+            profileScrollTopRef.current = e.currentTarget.scrollTop;
+          }
+        }}
         className={`flex-1 min-h-0 flex flex-col ${
           currentTab === 'dashboard' || currentTab === 'map'
             ? 'overflow-hidden'
@@ -1793,9 +1840,9 @@ export default function App() {
             isLastStop={isSelectedLastStop}
             originDepoName={trip.originDepo.name}
             originDepartureTime={trip.originDepo.departureTime}
-            isWarehouseDeparted={trip.originDepo.status === 'departed'}
+            isWarehouseDeparted={getTripMetrics(trip).isDeparted}
             onOpenWarehouseCheckout={() => openCheckoutModalWithSilentRefresh()}
-            onBack={() => navigateToTab('dashboard')}
+            onBack={() => navigateToTab(detailReturnTab)}
             onConfirmHandover={handleConfirmHandover}
             onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
           />
@@ -1830,6 +1877,21 @@ export default function App() {
             allTrips={truckTrips}
             currentUser={currentUser}
             googleUser={googleUser}
+            expandedTrips={expandedProfileTrips}
+            onToggleTripExpanded={(tripId) =>
+              setExpandedProfileTrips((prev) => ({ ...prev, [tripId]: !prev[tripId] }))
+            }
+            onSelectDealer={(dealer, tripId) => {
+              refreshSessionActivity(true);
+              if (googleUser?.email && !getGoogleAccessToken()) {
+                ensureGoogleAccessToken({ allowPopup: false, loginHint: googleUser.email })
+                  .then((res) => {
+                    if (res.accessToken) setGoogleAccessToken(res.accessToken);
+                  })
+                  .catch(() => {});
+              }
+              handleSelectDealer(dealer, tripId, 'profile');
+            }}
             onBack={() => navigateToTab('dashboard')}
             onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
           />

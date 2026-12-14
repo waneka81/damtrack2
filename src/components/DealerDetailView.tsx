@@ -13,9 +13,11 @@ import {
   X,
   LogOut,
   Building2,
+  Truck,
 } from 'lucide-react';
 import { playNotificationChime } from '../utils/audio';
 import { computeDurationFromDepo, formatDateDDMMMYY } from '../utils/formatDuration';
+import { getDealerStopStatus } from '../utils/deliveryStatus';
 import { compressImageFile } from '../utils/image';
 
 interface DealerDetailViewProps {
@@ -43,7 +45,8 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
   onConfirmHandover,
   onOpenSheetsSync,
 }) => {
-  const isAlreadyConfirmed = dealer?.status === 'completed' && !!dealer?.confirmation;
+  const isAlreadyConfirmed = dealer?.status === 'completed';
+  const dealerStopStatus = getDealerStopStatus(dealer, isWarehouseDeparted);
 
   const [recipientName, setRecipientName] = useState(() =>
     (
@@ -136,7 +139,7 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
           className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 hover:text-slate-900 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4 text-[#B91C24]" />
-          <span>Kembali ke Beranda</span>
+          <span>Kembali</span>
         </button>
         <div className="glass-panel rounded-3xl border border-dashed border-slate-300/90 p-8 text-center space-y-3">
           <h2 className="text-base font-extrabold text-slate-900">
@@ -332,17 +335,16 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
         </button>
 
         <div className="flex items-center gap-2 text-xs font-bold">
-          {isAlreadyConfirmed ? (
-            <span className="inline-flex items-center gap-1.5 text-emerald-700">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Selesai</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-sky-700">
-              <Clock className="w-3.5 h-3.5" />
-              <span>Intransit</span>
-            </span>
-          )}
+          <span className={`inline-flex items-center gap-1.5 ${dealerStopStatus.textClass}`}>
+            {dealerStopStatus.kind === 'completed' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : dealerStopStatus.kind === 'in_transit' ? (
+              <Truck className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{dealerStopStatus.label}</span>
+          </span>
 
           {isLastStop && (
             <>
@@ -747,15 +749,19 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
               <p className="text-emerald-900">
                 Waktu:{' '}
                 <strong>
-                  {formatDateDDMMMYY(
-                    dealer.confirmation?.confirmedIsoDate || dealer.confirmation?.confirmedDate
-                  )}{' '}
-                  pukul {dealer.confirmation?.confirmedTime}
+                  {dealer.confirmation?.confirmedIsoDate || dealer.confirmation?.confirmedDate
+                    ? `${formatDateDDMMMYY(
+                        dealer.confirmation?.confirmedIsoDate || dealer.confirmation?.confirmedDate
+                      )} pukul ${dealer.confirmation?.confirmedTime || dealer.actionTime || '-'}`
+                    : dealer.actionTime || 'Terkonfirmasi'}
                 </strong>
               </p>
-              <p className="text-emerald-800">
-                Penerima: <strong>{dealer.confirmation?.recipientName}</strong> ({dealer.confirmation?.recipientRole})
-              </p>
+              {dealer.confirmation?.recipientName && (
+                <p className="text-emerald-800">
+                  Penerima: <strong>{dealer.confirmation.recipientName}</strong> (
+                  {dealer.confirmation.recipientRole || '-'})
+                </p>
+              )}
             </div>
           ) : (
             <div className="space-y-2.5 pt-1">

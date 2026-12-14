@@ -1866,7 +1866,7 @@ function mapStatusFromSheet(val: string): DeliveryStatus {
     lower === 'arrived' ||
     lower === 'in_transit'
   ) {
-    return 'arrived';
+    return 'in_transit';
   }
   return 'pending';
 }

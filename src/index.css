@@ -107,6 +107,94 @@ h1, h2, h3, .font-display {
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
+/* Tactile 3D Hardware Push-Button */
+.tactile-push-bezel {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96) 0%, rgba(226, 232, 240, 0.84) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 18px 38px -10px rgba(15, 23, 42, 0.2),
+    0 6px 14px -4px rgba(15, 23, 42, 0.1),
+    inset 0 2px 3px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 4px rgba(148, 163, 184, 0.35);
+}
+
+.tactile-push-well {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.22) 0%, rgba(15, 23, 42, 0.08) 100%);
+  box-shadow:
+    inset 0 3px 6px rgba(15, 23, 42, 0.28),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.7);
+}
+
+.tactile-push-btn {
+  transform: translateY(-4px);
+  transition:
+    transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 130ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 130ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tactile-push-btn:hover {
+  transform: translateY(-5px);
+  filter: brightness(1.04);
+}
+
+.tactile-push-btn:active {
+  transform: translateY(1px);
+  filter: brightness(0.97);
+}
+
+.tactile-btn-crimson {
+  background: linear-gradient(165deg, #E12D39 0%, #B91C24 54%, #8A1118 100%);
+  box-shadow:
+    0 7px 0 #6B0D12,
+    0 14px 24px -4px rgba(185, 28, 36, 0.42),
+    inset 0 2px 3px rgba(255, 255, 255, 0.42),
+    inset 0 -4px 8px rgba(76, 5, 10, 0.35);
+}
+
+.tactile-btn-crimson:active {
+  box-shadow:
+    0 2px 0 #6B0D12,
+    0 4px 10px -2px rgba(185, 28, 36, 0.32),
+    inset 0 3px 7px rgba(76, 5, 10, 0.42),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
+}
+
+.tactile-btn-sky {
+  background: linear-gradient(165deg, #0EA5E9 0%, #0369A1 54%, #075985 100%);
+  box-shadow:
+    0 7px 0 #0C4A6E,
+    0 14px 24px -4px rgba(3, 105, 161, 0.4),
+    inset 0 2px 3px rgba(255, 255, 255, 0.44),
+    inset 0 -4px 8px rgba(8, 47, 73, 0.35);
+}
+
+.tactile-btn-sky:active {
+  box-shadow:
+    0 2px 0 #0C4A6E,
+    0 4px 10px -2px rgba(3, 105, 161, 0.3),
+    inset 0 3px 7px rgba(8, 47, 73, 0.42),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
+}
+
+.tactile-btn-emerald {
+  background: linear-gradient(165deg, #10B981 0%, #047857 54%, #065F46 100%);
+  box-shadow:
+    0 7px 0 #064E3B,
+    0 14px 24px -4px rgba(4, 120, 87, 0.4),
+    inset 0 2px 3px rgba(255, 255, 255, 0.42),
+    inset 0 -4px 8px rgba(2, 44, 34, 0.35);
+}
+
+.tactile-btn-emerald:active {
+  box-shadow:
+    0 2px 0 #064E3B,
+    0 4px 10px -2px rgba(4, 120, 87, 0.3),
+    inset 0 3px 7px rgba(2, 44, 34, 0.42),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
