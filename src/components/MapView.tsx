@@ -5,6 +5,7 @@ import { DeliveryTrip, DealerStop } from '../types/logistics';
 import { Navigation, ArrowLeft, Eye, Truck, Layers, Crosshair } from 'lucide-react';
 import { computeDurationFromDepo } from '../utils/formatDuration';
 import { extractCityFromAddress } from '../data/warehouses';
+import { recordKnownDeviceGps } from '../utils/geolocation';
 import {
   subscribeLiveFleetLocations,
   getCachedLiveFleetLocations,
@@ -183,6 +184,7 @@ export const MapView: React.FC<MapViewProps> = ({
         const lng = Number(pos.coords.longitude.toFixed(6));
         if (lat === 0 && lng === 0) return;
 
+        recordKnownDeviceGps(lat, lng, pos.coords.accuracy || 10);
         currentTruckPosRef.current = [lat, lng];
         setIsGpsActive(true);
 

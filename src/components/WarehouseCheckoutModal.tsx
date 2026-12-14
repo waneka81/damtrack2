@@ -19,6 +19,10 @@ import { playNotificationChime } from '../utils/audio';
 import { compressImageFile } from '../utils/image';
 import { formatDateDDMMMYY } from '../utils/formatDuration';
 import { formatCleanWarehouseName } from '../data/warehouses';
+import {
+  getAccurateDeviceLocation,
+  reverseGeocodeCoordinates,
+} from '../utils/geolocation';
 
 interface WarehouseCheckoutModalProps {
   isOpen: boolean;
@@ -86,75 +90,52 @@ export const WarehouseCheckoutModal: React.FC<WarehouseCheckoutModalProps> = ({
   }));
 
   const isAlreadyDeparted = trip.originDepo.status === 'departed';
+  const warehouseLat = trip.originDepo.coordinates[0];
+  const warehouseLng = trip.originDepo.coordinates[1];
+  const warehouseName = trip.originDepo.name;
+  const warehouseAddress = trip.originDepo.address;
 
-  const detectCurrentLocation = useCallback(() => {
+  const detectCurrentLocation = useCallback(async () => {
     setIsDetectingLocation(true);
     setLocationNote('');
 
-    const fallbackToWarehouse = (noteMsg: string) => {
-      const capturedTime = formatWibTime(new Date(), true);
+    const result = await getAccurateDeviceLocation();
+    const capturedTime = formatWibTime(new Date(), true);
+
+    if (result.ok) {
+      const resolvedAddress = await reverseGeocodeCoordinates(
+        result.latitude,
+        result.longitude,
+        `${warehouseName} (${result.latitude}, ${result.longitude})`
+      );
       setActualLocation({
-        latitude: trip.originDepo.coordinates[0],
-        longitude: trip.originDepo.coordinates[1],
-        accuracyMeters: 15,
-        addressName: `${trip.originDepo.name} — ${trip.originDepo.address}`,
+        latitude: result.latitude,
+        longitude: result.longitude,
+        accuracyMeters: result.accuracyMeters,
+        addressName: resolvedAddress,
         capturedAt: capturedTime,
       });
-      setLocationSource('fallback');
-      setLocationNote(noteMsg);
+      setLocationSource('gps');
+      setLocationNote(
+        result.source === 'gps_network'
+          ? 'Memakai lokasi jaringan/Wi-Fi karena sinyal satelit di dalam ruangan lemah.'
+          : ''
+      );
       setIsDetectingLocation(false);
-    };
-
-    if (!('geolocation' in navigator)) {
-      fallbackToWarehouse('Browser tidak mendukung GPS; memakai koordinat gudang.');
       return;
     }
 
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const acc = Math.round(pos.coords.accuracy || 10);
-        const capturedTime = formatWibTime(new Date(), true);
-
-        let resolvedAddress = `Koordinat Aktual (${lat}, ${lng})`;
-        try {
-          const controller = new AbortController();
-          const timer = window.setTimeout(() => controller.abort(), 3500);
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`,
-            { signal: controller.signal }
-          );
-          window.clearTimeout(timer);
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.display_name) {
-              resolvedAddress = data.display_name;
-            }
-          }
-        } catch {
-          resolvedAddress = `${trip.originDepo.name} (${lat}, ${lng})`;
-        }
-
-        setActualLocation({
-          latitude: lat,
-          longitude: lng,
-          accuracyMeters: acc,
-          addressName: resolvedAddress,
-          capturedAt: capturedTime,
-        });
-        setLocationSource('gps');
-        setLocationNote('');
-        setIsDetectingLocation(false);
-      },
-      () => {
-        fallbackToWarehouse(
-          'Izin GPS tidak aktif di browser; memakai lokasi koordinat gudang asal.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-    );
-  }, [trip.originDepo.address, trip.originDepo.coordinates, trip.originDepo.name]);
+    setActualLocation({
+      latitude: warehouseLat,
+      longitude: warehouseLng,
+      accuracyMeters: 15,
+      addressName: `${warehouseName} — ${warehouseAddress}`,
+      capturedAt: capturedTime,
+    });
+    setLocationSource('fallback');
+    setLocationNote(result.message);
+    setIsDetectingLocation(false);
+  }, [warehouseLat, warehouseLng, warehouseName, warehouseAddress]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -415,7 +396,11 @@ export const WarehouseCheckoutModal: React.FC<WarehouseCheckoutModalProps> = ({
                       <span className="font-mono font-bold text-slate-900 text-[11px] tabular-nums block truncate">
                         {actualLocation.latitude}, {actualLocation.longitude}
                       </span>
-                      <span className="font-mono font-semibold text-emerald-700 text-[11px] block truncate tabular-nums">
+                      <span
+                        className={`font-mono font-semibold text-[11px] block truncate tabular-nums ${
+                          locationSource === 'gps' ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
                         {locationSource === 'gps'
                           ? `Akurasi ±${actualLocation.accuracyMeters}m`
                           : 'Koordinat Gudang'}

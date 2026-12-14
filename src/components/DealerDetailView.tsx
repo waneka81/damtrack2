@@ -19,6 +19,10 @@ import { playNotificationChime } from '../utils/audio';
 import { computeDurationFromDepo, formatDateDDMMMYY } from '../utils/formatDuration';
 import { getDealerStopStatus } from '../utils/deliveryStatus';
 import { compressImageFile } from '../utils/image';
+import {
+  getAccurateDeviceLocation,
+  reverseGeocodeCoordinates,
+} from '../utils/geolocation';
 
 interface DealerDetailViewProps {
   dealer?: DealerStop;
@@ -80,6 +84,10 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
     }
   );
   const [isFetchingGps, setIsFetchingGps] = useState<boolean>(false);
+  const [gpsSource, setGpsSource] = useState<'gps' | 'fallback'>(
+    dealer?.confirmation?.gpsTag ? 'gps' : 'fallback'
+  );
+  const [gpsNote, setGpsNote] = useState<string>('');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -112,6 +120,8 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
         capturedAt: '-',
       }
     );
+    setGpsSource(dealer?.confirmation?.gpsTag ? 'gps' : 'fallback');
+    setGpsNote('');
     setHasSignature(!!dealer?.confirmation?.signatureDataUrl);
     const nextUnits: Record<string, boolean> = {};
     (dealer?.units || []).forEach((u) => {
@@ -208,41 +218,94 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
     setHasSignature(false);
   };
 
-  const handleRequestLiveGps = () => {
+  const fetchLiveDealerGps = async (playChime = false) => {
+    if (!dealer) return;
     setIsFetchingGps(true);
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setGpsTag({
-            latitude: Number(pos.coords.latitude.toFixed(5)),
-            longitude: Number(pos.coords.longitude.toFixed(5)),
-            accuracyMeters: Math.round(pos.coords.accuracy || 5),
-            addressName: `${dealer.dealerAddress} (Verifikasi Titik Koordinat GPS Akurat)`,
-            capturedAt:
-              new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
-              ' WIB',
-          });
-          setIsFetchingGps(false);
-          playNotificationChime('info');
-        },
-        () => {
-          setGpsTag({
-            latitude: dealer.coordinates[0],
-            longitude: dealer.coordinates[1],
-            accuracyMeters: 3.5,
-            addressName: `${dealer.dealerAddress} (Presisi Geofence Dealer Terverifikasi)`,
-            capturedAt:
-              new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
-              ' WIB',
-          });
-          setIsFetchingGps(false);
-          playNotificationChime('info');
-        },
-        { enableHighAccuracy: true, timeout: 6000 }
+    setGpsNote('');
+
+    const result = await getAccurateDeviceLocation();
+    const capturedAt =
+      new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
+
+    if (result.ok) {
+      const resolvedAddress = await reverseGeocodeCoordinates(
+        result.latitude,
+        result.longitude,
+        `${dealer.dealerAddress} (${result.latitude}, ${result.longitude})`
       );
-    } else {
+      setGpsTag({
+        latitude: result.latitude,
+        longitude: result.longitude,
+        accuracyMeters: result.accuracyMeters,
+        addressName: resolvedAddress,
+        capturedAt,
+      });
+      setGpsSource('gps');
+      setGpsNote(
+        result.source === 'gps_network'
+          ? 'Memakai lokasi jaringan/Wi-Fi karena sinyal satelit di dalam ruangan lemah.'
+          : ''
+      );
       setIsFetchingGps(false);
+      if (playChime) playNotificationChime('info');
+      return;
     }
+
+    setGpsTag({
+      latitude: dealer.coordinates[0],
+      longitude: dealer.coordinates[1],
+      accuracyMeters: 0,
+      addressName: dealer.dealerAddress || '-',
+      capturedAt,
+    });
+    setGpsSource('fallback');
+    setGpsNote(result.message);
+    setIsFetchingGps(false);
+    if (playChime) playNotificationChime('info');
+  };
+
+  useEffect(() => {
+    if (!dealer || isAlreadyConfirmed || dealer.confirmation?.gpsTag) return;
+    let cancelled = false;
+    (async () => {
+      setIsFetchingGps(true);
+      const result = await getAccurateDeviceLocation();
+      if (cancelled) return;
+      const capturedAt =
+        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
+      if (result.ok) {
+        const resolvedAddress = await reverseGeocodeCoordinates(
+          result.latitude,
+          result.longitude,
+          `${dealer.dealerAddress} (${result.latitude}, ${result.longitude})`
+        );
+        if (cancelled) return;
+        setGpsTag({
+          latitude: result.latitude,
+          longitude: result.longitude,
+          accuracyMeters: result.accuracyMeters,
+          addressName: resolvedAddress,
+          capturedAt,
+        });
+        setGpsSource('gps');
+        setGpsNote(
+          result.source === 'gps_network'
+            ? 'Memakai lokasi jaringan/Wi-Fi karena sinyal satelit di dalam ruangan lemah.'
+            : ''
+        );
+      } else {
+        setGpsSource('fallback');
+        setGpsNote(result.message);
+      }
+      setIsFetchingGps(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dealer?.id, isAlreadyConfirmed]);
+
+  const handleRequestLiveGps = () => {
+    fetchLiveDealerGps(true);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -608,18 +671,37 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
               </div>
 
               <div className="space-y-0.5 min-w-0">
-                <span className="font-mono font-bold text-slate-900 text-[11px] block truncate tabular-nums">
-                  {gpsTag.latitude.toFixed(5)}, {gpsTag.longitude.toFixed(5)}
-                </span>
-                <span className="font-mono font-semibold text-emerald-700 text-[11px] block tabular-nums">
-                  Akurasi ± {gpsTag.accuracyMeters}m
-                </span>
+                {isFetchingGps ? (
+                  <span className="text-[11px] font-semibold text-slate-600 block">
+                    Mendeteksi GPS...
+                  </span>
+                ) : (
+                  <>
+                    <span className="font-mono font-bold text-slate-900 text-[11px] block truncate tabular-nums">
+                      {gpsTag.latitude.toFixed(5)}, {gpsTag.longitude.toFixed(5)}
+                    </span>
+                    <span
+                      className={`font-mono font-semibold text-[11px] block tabular-nums ${
+                        gpsSource === 'gps' ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {gpsSource === 'gps'
+                        ? `Akurasi ± ${gpsTag.accuracyMeters}m`
+                        : 'Koordinat Dealer'}
+                    </span>
+                  </>
+                )}
               </div>
 
-              <div className="pt-1.5 border-t border-slate-200/60">
-                <span className="text-[11px] text-slate-600 line-clamp-2 leading-snug">
+              <div className="pt-1.5 border-t border-slate-200/60 space-y-1">
+                <span className="text-[11px] text-slate-600 line-clamp-2 leading-snug block">
                   {gpsTag.addressName}
                 </span>
+                {gpsNote && !isAlreadyConfirmed && (
+                  <span className="text-[10px] text-amber-800 leading-snug block">
+                    {gpsNote}
+                  </span>
+                )}
               </div>
             </div>
           </div>
