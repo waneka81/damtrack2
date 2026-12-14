@@ -75,6 +75,14 @@ import { publishLiveTruckLocation } from './services/liveFleetService';
 
 type ActiveTab = 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public';
 
+interface AppHistoryState {
+  damtrackNav: true;
+  tab: ActiveTab;
+  detailReturnTab?: ActiveTab;
+  selectedDealerId?: string;
+  tripId?: string;
+}
+
 const STORAGE_KEY_TRUCK_TRIPS = 'mototrack_sheet_truck_trips_v7';
 const STORAGE_KEY_ACTIVE_TRIP = 'mototrack_active_trip_v1';
 const STORAGE_KEY_AUTH = 'mototrack_auth_v2';
@@ -331,6 +339,15 @@ export default function App() {
   const [expandedProfileTrips, setExpandedProfileTrips] = useState<Record<string, boolean>>({});
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const profileScrollTopRef = useRef<number>(0);
+  const historyDepthRef = useRef<number>(0);
+  const currentTabRef = useRef<ActiveTab>(currentTab);
+  const detailReturnTabRef = useRef<ActiveTab>(detailReturnTab);
+  const userRoleRef = useRef<UserRole>(userRole);
+  const isLoggedInRef = useRef<boolean>(isLoggedIn);
+  currentTabRef.current = currentTab;
+  detailReturnTabRef.current = detailReturnTab;
+  userRoleRef.current = userRole;
+  isLoggedInRef.current = isLoggedIn;
   const [selectedDealerId, setSelectedDealerId] = useState<string>(
     trip.stops[0]?.id || ''
   );
@@ -938,6 +955,13 @@ export default function App() {
     setDetailReturnTab('dashboard');
     setExpandedProfileTrips({});
     profileScrollTopRef.current = 0;
+    historyDepthRef.current = 0;
+    try {
+      window.history.replaceState(
+        { damtrackNav: true, tab: 'dashboard' } satisfies AppHistoryState,
+        ''
+      );
+    } catch {}
     setTruckTrips([]);
     setActiveTripId('');
     setSelectedDealerId('');
@@ -1027,6 +1051,16 @@ export default function App() {
     };
   }, [isLoggedIn, userRole, currentUser, googleUser]);
 
+  const pushTabHistory = (state: Omit<AppHistoryState, 'damtrackNav'>) => {
+    try {
+      const payload: AppHistoryState = { damtrackNav: true, ...state };
+      window.history.pushState(payload, '');
+      historyDepthRef.current += 1;
+    } catch {
+      // Ignore History API errors in restricted iframe/sandbox contexts
+    }
+  };
+
   const handleSelectDealer = (
     dealer: DealerStop,
     tripId?: string,
@@ -1035,12 +1069,21 @@ export default function App() {
     if (currentTab === 'profile' && mainScrollRef.current) {
       profileScrollTopRef.current = mainScrollRef.current.scrollTop;
     }
+    const resolvedTripId = tripId || trip.id;
     if (tripId) {
       setActiveTripId(tripId);
     }
-    setDetailReturnTab(returnTab ?? (currentTab !== 'detail' ? currentTab : 'dashboard'));
+    const resolvedReturnTab =
+      returnTab ?? (currentTab !== 'detail' ? currentTab : detailReturnTab);
+    setDetailReturnTab(resolvedReturnTab);
     setSelectedDealerId(dealer.id);
     setCurrentTab('detail');
+    pushTabHistory({
+      tab: 'detail',
+      detailReturnTab: resolvedReturnTab,
+      selectedDealerId: dealer.id,
+      tripId: resolvedTripId,
+    });
   };
 
   const handleConfirmHandover = (dealerId: string, confirmationData: HandoverConfirmation) => {
@@ -1686,23 +1729,118 @@ export default function App() {
     if (currentTab === 'profile' && tab !== 'profile' && mainScrollRef.current) {
       profileScrollTopRef.current = mainScrollRef.current.scrollTop;
     }
+    let resolvedTab = tab;
     if (userRole === 'public') {
-      setCurrentTab(tab === 'map' ? 'map' : 'public');
-      return;
+      resolvedTab = tab === 'map' ? 'map' : 'public';
+    } else if (userRole === 'driver' && tab === 'fleet') {
+      resolvedTab = 'dashboard';
     }
-    if (userRole === 'driver' && tab === 'fleet') {
-      setCurrentTab('dashboard');
-      return;
-    }
-    if (tab === 'detail') {
+
+    let nextReturnTab = detailReturnTab;
+    let nextDealerId = selectedDealerId;
+    if (resolvedTab === 'detail') {
       if (currentTab !== 'detail') {
+        nextReturnTab = currentTab;
         setDetailReturnTab(currentTab);
       }
       const nextStop = trip.stops.find((s) => s.status !== 'completed') || trip.stops[0];
-      if (!selectedDealerId && nextStop) setSelectedDealerId(nextStop.id);
+      if (!selectedDealerId && nextStop) {
+        nextDealerId = nextStop.id;
+        setSelectedDealerId(nextStop.id);
+      }
     }
-    setCurrentTab(tab);
+
+    if (resolvedTab !== currentTab) {
+      pushTabHistory({
+        tab: resolvedTab,
+        detailReturnTab: nextReturnTab,
+        selectedDealerId: resolvedTab === 'detail' ? nextDealerId : undefined,
+        tripId: resolvedTab === 'detail' ? trip.id : undefined,
+      });
+    }
+    setCurrentTab(resolvedTab);
   };
+
+  const handleBackFromDetail = () => {
+    const currentState = window.history.state as Partial<AppHistoryState> | null;
+    if (
+      historyDepthRef.current > 0 &&
+      currentState?.damtrackNav &&
+      currentState.tab === 'detail'
+    ) {
+      window.history.back();
+      return;
+    }
+    navigateToTab(detailReturnTab);
+  };
+
+  // Seed initial history entry when logged in
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    try {
+      const state = window.history.state as Partial<AppHistoryState> | null;
+      if (!state?.damtrackNav) {
+        window.history.replaceState(
+          {
+            damtrackNav: true,
+            tab: currentTabRef.current,
+            detailReturnTab: detailReturnTabRef.current,
+          } satisfies AppHistoryState,
+          ''
+        );
+      }
+    } catch {}
+  }, [isLoggedIn]);
+
+  // Support Android/browser hardware Back button across Detail -> Profil and tabs
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      if (!isLoggedInRef.current) return;
+      historyDepthRef.current = Math.max(0, historyDepthRef.current - 1);
+
+      const state = event.state as Partial<AppHistoryState> | null;
+      const prevTab = currentTabRef.current;
+
+      if (prevTab === 'profile' && mainScrollRef.current) {
+        profileScrollTopRef.current = mainScrollRef.current.scrollTop;
+      }
+
+      if (state?.damtrackNav && state.tab) {
+        let nextTab = state.tab;
+        if (userRoleRef.current === 'public' && nextTab !== 'public' && nextTab !== 'map') {
+          nextTab = 'public';
+        } else if (userRoleRef.current === 'driver' && nextTab === 'fleet') {
+          nextTab = 'dashboard';
+        }
+
+        if (state.tripId) {
+          setActiveTripId(state.tripId);
+        }
+        if (state.selectedDealerId) {
+          setSelectedDealerId(state.selectedDealerId);
+        }
+        if (state.detailReturnTab) {
+          setDetailReturnTab(state.detailReturnTab);
+        }
+        setCurrentTab(nextTab);
+        return;
+      }
+
+      if (prevTab === 'detail') {
+        const fallbackTab = detailReturnTabRef.current || 'dashboard';
+        setCurrentTab(fallbackTab);
+        try {
+          window.history.replaceState(
+            { damtrackNav: true, tab: fallbackTab } satisfies AppHistoryState,
+            ''
+          );
+        } catch {}
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useLayoutEffect(() => {
     const mainEl = mainScrollRef.current;
@@ -1842,7 +1980,7 @@ export default function App() {
             originDepartureTime={trip.originDepo.departureTime}
             isWarehouseDeparted={getTripMetrics(trip).isDeparted}
             onOpenWarehouseCheckout={() => openCheckoutModalWithSilentRefresh()}
-            onBack={() => navigateToTab(detailReturnTab)}
+            onBack={handleBackFromDetail}
             onConfirmHandover={handleConfirmHandover}
             onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
           />
