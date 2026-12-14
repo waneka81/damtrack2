@@ -11,9 +11,10 @@ import {
   Clock,
   ChevronDown,
   ChevronRight,
+  Lock,
 } from 'lucide-react';
 import { formatDateDDMMMYY } from '../utils/formatDuration';
-import { getTripMetrics, getDealerStopStatus } from '../utils/deliveryStatus';
+import { getTripMetrics, getDealerStopStatus, getTripSequentialLock } from '../utils/deliveryStatus';
 
 interface DriverProfileViewProps {
   activeTrip: DeliveryTrip;
@@ -262,6 +263,7 @@ export const DriverProfileView: React.FC<DriverProfileViewProps> = ({
               const sjNumberText =
                 (t.tripCode && t.tripCode !== '-' ? t.tripCode : t.stops[0]?.suratJalanNo) || '-';
               const tripMetrics = getTripMetrics(t);
+              const tripLock = getTripSequentialLock(t.id, driverTrips);
               const tripStatus = tripMetrics.statusInfo;
               const completedInTrip = tripMetrics.completedStopsCount;
               const isExpanded = Boolean(expandedTrips[t.id]);
@@ -333,9 +335,17 @@ export const DriverProfileView: React.FC<DriverProfileViewProps> = ({
                     </div>
 
                     {/* Baris 3: Status Pengiriman */}
-                    <div className="flex items-center justify-end w-full">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      {tripLock.isLocked ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 truncate">
+                          <Lock className="w-3 h-3 shrink-0" />
+                          <span className="truncate">Menunggu Trip {tripLock.blockingTripNumber} selesai</span>
+                        </span>
+                      ) : (
+                        <span />
+                      )}
                       <span
-                        className={`inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap ${tripStatus.textClass}`}
+                        className={`inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${tripStatus.textClass}`}
                       >
                         {tripStatus.kind === 'completed' ? (
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />

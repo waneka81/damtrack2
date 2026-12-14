@@ -70,7 +70,7 @@ import {
   computeLeadTimeFromCheckout,
   computeEtaTime,
 } from './utils/formatDuration';
-import { getTripMetrics } from './utils/deliveryStatus';
+import { getTripMetrics, getTripSequentialLock } from './utils/deliveryStatus';
 import { publishLiveTruckLocation } from './services/liveFleetService';
 
 type ActiveTab = 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public';
@@ -1087,6 +1087,12 @@ export default function App() {
   };
 
   const handleConfirmHandover = (dealerId: string, confirmationData: HandoverConfirmation) => {
+    const seqLock = getTripSequentialLock(trip.id, armadaTrips);
+    if (seqLock.isLocked && seqLock.lockMessage) {
+      showToast(`⚠️ ${seqLock.lockMessage}`);
+      return;
+    }
+
     if (!getTripMetrics(trip).isDeparted) {
       showToast('⚠️ Lakukan Check Out Gudang terlebih dahulu sebelum serah terima dealer!');
       return;
@@ -1397,6 +1403,13 @@ export default function App() {
     photoEvidenceUrl: string
   ) => {
     const targetTrip = trip;
+    const seqLock = getTripSequentialLock(targetTrip.id, armadaTrips);
+    if (seqLock.isLocked && seqLock.lockMessage) {
+      setIsSubmittingCheckout(false);
+      setIsCheckoutModalOpen(false);
+      showToast(`⚠️ ${seqLock.lockMessage}`);
+      return;
+    }
     setIsSubmittingCheckout(true);
 
     setTruckTrips((prevTrips) =>
@@ -1894,6 +1907,12 @@ export default function App() {
   }
 
   const openCheckoutModalWithSilentRefresh = (tripId?: string) => {
+    const targetId = tripId || trip.id;
+    const seqLock = getTripSequentialLock(targetId, armadaTrips);
+    if (seqLock.isLocked && seqLock.lockMessage) {
+      showToast(`⚠️ ${seqLock.lockMessage}`);
+      return;
+    }
     if (tripId) handleSelectTrip(tripId);
     refreshSessionActivity(true);
     if (googleUser?.email && !getGoogleAccessToken()) {
@@ -1967,24 +1986,40 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'detail' && userRole !== 'public' && (
-          <DealerDetailView
-            dealer={currentSelectedDealer}
-            stopNumber={
-              currentSelectedDealer
-                ? trip.stops.findIndex((s) => s.id === currentSelectedDealer.id) + 1
-                : undefined
-            }
-            isLastStop={isSelectedLastStop}
-            originDepoName={trip.originDepo.name}
-            originDepartureTime={trip.originDepo.departureTime}
-            isWarehouseDeparted={getTripMetrics(trip).isDeparted}
-            onOpenWarehouseCheckout={() => openCheckoutModalWithSilentRefresh()}
-            onBack={handleBackFromDetail}
-            onConfirmHandover={handleConfirmHandover}
-            onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
-          />
-        )}
+        {currentTab === 'detail' && userRole !== 'public' && (() => {
+          const detailTripLock = getTripSequentialLock(trip.id, armadaTrips);
+          return (
+            <DealerDetailView
+              dealer={currentSelectedDealer}
+              stopNumber={
+                currentSelectedDealer
+                  ? trip.stops.findIndex((s) => s.id === currentSelectedDealer.id) + 1
+                  : undefined
+              }
+              isLastStop={isSelectedLastStop}
+              originDepoName={trip.originDepo.name}
+              originDepartureTime={trip.originDepo.departureTime}
+              isWarehouseDeparted={getTripMetrics(trip).isDeparted}
+              blockingTripLock={detailTripLock}
+              onOpenBlockingTrip={
+                detailTripLock.blockingTrip
+                  ? () => {
+                      const blocking = detailTripLock.blockingTrip!;
+                      handleSelectTrip(blocking.id);
+                      const nextStop =
+                        blocking.stops.find((s) => s.status !== 'completed') || blocking.stops[0];
+                      if (nextStop) setSelectedDealerId(nextStop.id);
+                      navigateToTab('dashboard');
+                    }
+                  : undefined
+              }
+              onOpenWarehouseCheckout={() => openCheckoutModalWithSilentRefresh()}
+              onBack={handleBackFromDetail}
+              onConfirmHandover={handleConfirmHandover}
+              onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
+            />
+          );
+        })()}
 
         {currentTab === 'map' && (
           <MapView

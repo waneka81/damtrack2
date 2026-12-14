@@ -122,3 +122,42 @@ export function getDealerStopStatus(
     textClass: 'text-sky-700',
   };
 }
+
+export interface TripSequentialLock {
+  isLocked: boolean;
+  blockingTrip?: DeliveryTrip;
+  blockingTripNumber?: number;
+  targetTripNumber?: number;
+  lockMessage?: string;
+}
+
+export function getTripSequentialLock(
+  targetTripId: string,
+  orderedTrips: DeliveryTrip[]
+): TripSequentialLock {
+  const populatedTrips = orderedTrips.filter((t) => t.stops.length > 0);
+  const targetIndex = populatedTrips.findIndex((t) => t.id === targetTripId);
+  if (targetIndex <= 0) {
+    return { isLocked: false };
+  }
+
+  const targetMetrics = getTripMetrics(populatedTrips[targetIndex]);
+  if (targetMetrics.isAllDelivered) {
+    return { isLocked: false };
+  }
+
+  for (let i = 0; i < targetIndex; i++) {
+    const prevMetrics = getTripMetrics(populatedTrips[i]);
+    if (!prevMetrics.isAllDelivered) {
+      return {
+        isLocked: true,
+        blockingTrip: populatedTrips[i],
+        blockingTripNumber: i + 1,
+        targetTripNumber: targetIndex + 1,
+        lockMessage: `Selesaikan Trip ${i + 1} terlebih dahulu sebelum memulai Trip ${targetIndex + 1}.`,
+      };
+    }
+  }
+
+  return { isLocked: false };
+}

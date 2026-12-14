@@ -9,9 +9,15 @@ import {
   FileSpreadsheet,
   ClipboardCheck,
   RotateCcw,
+  Lock,
 } from 'lucide-react';
 import { formatDateDDMMMYY } from '../utils/formatDuration';
-import { getTripMetrics, TripStatusMetrics } from '../utils/deliveryStatus';
+import {
+  getTripMetrics,
+  getTripSequentialLock,
+  TripSequentialLock,
+  TripStatusMetrics,
+} from '../utils/deliveryStatus';
 
 interface DashboardViewProps {
   trip: DeliveryTrip;
@@ -442,13 +448,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const renderActionButtons = (
     targetTrip: DeliveryTrip,
-    metrics: TripStatusMetrics
+    metrics: TripStatusMetrics,
+    tripLock: TripSequentialLock
   ) => {
     const hasStops = targetTrip.stops.length > 0;
     const completedCount = metrics.completedStopsCount;
     const totalStops = targetTrip.stops.length;
     const nextStop = targetTrip.stops.find((s) => s.status !== 'completed') || targetTrip.stops[0];
     const showResetBtn = Boolean(onResetSimulation) && hasStops;
+    const isSeqLocked = tripLock.isLocked;
 
     return (
       <div className="space-y-2.5 pt-1">
@@ -482,6 +490,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (isSeqLocked && tripLock.blockingTrip) {
+                      handleScrollToTrip(tripLock.blockingTrip.id);
+                      return;
+                    }
                     if (!metrics.isDeparted) {
                       onOpenWarehouseCheckout(targetTrip.id);
                     } else if (!metrics.isAllDelivered && nextStop) {
@@ -491,7 +503,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     }
                   }}
                   className={`tactile-push-btn relative w-40 h-40 sm:w-48 sm:h-48 rounded-full p-4 text-center cursor-pointer flex flex-col items-center justify-center text-white overflow-hidden select-none focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-offset-2 ${
-                    !metrics.isDeparted
+                    isSeqLocked
+                      ? 'tactile-btn-slate focus-visible:ring-slate-500/50'
+                      : !metrics.isDeparted
                       ? 'tactile-btn-crimson focus-visible:ring-[#B91C24]/50'
                       : metrics.isAllDelivered
                       ? 'tactile-btn-emerald focus-visible:ring-emerald-600/50'
@@ -510,7 +524,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   />
 
                   <div className="relative z-10 flex flex-col items-center justify-center">
-                    {!metrics.isDeparted ? (
+                    {isSeqLocked ? (
+                      <>
+                        <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-black/20 border border-white/20 shadow-[inset_0_1px_2px_rgba(0,0,0,0.22)] flex items-center justify-center mb-2">
+                          <Lock className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.3)]" />
+                        </div>
+                        <span className="text-[11px] sm:text-xs font-bold text-white/85 tracking-tight mb-0.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.28)]">
+                          Trip Terkunci
+                        </span>
+                        <div className="text-sm sm:text-base font-extrabold text-white leading-tight tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]">
+                          <div>Selesaikan</div>
+                          <div>Trip {tripLock.blockingTripNumber}</div>
+                        </div>
+                      </>
+                    ) : !metrics.isDeparted ? (
                       <>
                         <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-black/15 border border-white/20 shadow-[inset_0_1px_2px_rgba(0,0,0,0.22)] flex items-center justify-center mb-2">
                           <Truck className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.3)]" />
@@ -552,6 +579,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
+            {isSeqLocked && tripLock.lockMessage && (
+              <p className="text-xs font-semibold text-amber-800 text-center max-w-xs leading-snug">
+                {tripLock.lockMessage}
+              </p>
+            )}
+
             {showResetBtn && (
               <button
                 type="button"
@@ -576,6 +609,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     showTripHeader: boolean
   ) => {
     const metrics = getTripMetrics(targetTrip);
+    const tripLock = getTripSequentialLock(targetTrip.id, tripsToRender);
     const tripTheme = TRIP_CARD_THEMES[tripIndex % TRIP_CARD_THEMES.length];
 
     return (
@@ -594,10 +628,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {tripsToRender.map((item, idx) => {
                 const isActive = idx === tripIndex;
                 const itemMetrics = getTripMetrics(item);
+                const itemLocked = getTripSequentialLock(item.id, tripsToRender).isLocked;
                 const buttonToneClass = !itemMetrics.hasStops
                   ? isActive
                     ? 'bg-slate-700 text-white shadow-sm hover:bg-slate-800'
                     : 'bg-slate-200/70 text-slate-700 hover:bg-slate-700 hover:text-white'
+                  : itemLocked
+                  ? isActive
+                    ? 'bg-slate-600 text-white shadow-sm hover:bg-slate-700'
+                    : 'bg-slate-200/75 text-slate-600 hover:bg-slate-600 hover:text-white'
                   : !itemMetrics.isDeparted
                   ? isActive
                     ? 'bg-[#B91C24] text-white shadow-sm hover:bg-[#9E161D]'
@@ -617,9 +656,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => handleScrollToTrip(item.id)}
-                    className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${buttonToneClass}`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${buttonToneClass}`}
                   >
-                    {tripsToRender.length > 3 ? `T${idx + 1}` : `Trip ${idx + 1}`}
+                    {itemLocked && <Lock className="w-3 h-3 shrink-0" />}
+                    <span>{tripsToRender.length > 3 ? `T${idx + 1}` : `Trip ${idx + 1}`}</span>
                   </button>
                 );
               })}
@@ -636,7 +676,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {renderStatusSummary(targetTrip, metrics)}
         {renderProgressBlock(metrics, tripTheme)}
         <div className="flex-1 flex flex-col justify-center">
-          {renderActionButtons(targetTrip, metrics)}
+          {renderActionButtons(targetTrip, metrics, tripLock)}
         </div>
       </section>
     );

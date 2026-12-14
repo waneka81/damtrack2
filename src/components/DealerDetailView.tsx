@@ -14,10 +14,11 @@ import {
   LogOut,
   Building2,
   Truck,
+  Lock,
 } from 'lucide-react';
 import { playNotificationChime } from '../utils/audio';
 import { computeDurationFromDepo, formatDateDDMMMYY } from '../utils/formatDuration';
-import { getDealerStopStatus } from '../utils/deliveryStatus';
+import { getDealerStopStatus, TripSequentialLock } from '../utils/deliveryStatus';
 import { compressImageFile } from '../utils/image';
 import {
   getAccurateDeviceLocation,
@@ -31,6 +32,8 @@ interface DealerDetailViewProps {
   originDepoName?: string;
   originDepartureTime?: string;
   isWarehouseDeparted?: boolean;
+  blockingTripLock?: TripSequentialLock;
+  onOpenBlockingTrip?: () => void;
   onOpenWarehouseCheckout?: () => void;
   onBack: () => void;
   onConfirmHandover: (dealerId: string, confirmationData: HandoverConfirmation) => void;
@@ -44,12 +47,15 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
   originDepoName,
   originDepartureTime = '-',
   isWarehouseDeparted = false,
+  blockingTripLock,
+  onOpenBlockingTrip,
   onOpenWarehouseCheckout,
   onBack,
   onConfirmHandover,
   onOpenSheetsSync,
 }) => {
   const isAlreadyConfirmed = dealer?.status === 'completed';
+  const isTripLocked = !isAlreadyConfirmed && Boolean(blockingTripLock?.isLocked);
   const dealerStopStatus = getDealerStopStatus(dealer, isWarehouseDeparted);
 
   const [recipientName, setRecipientName] = useState(() =>
@@ -323,6 +329,13 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
   };
 
   const handleConfirm = () => {
+    if (isTripLocked) {
+      setFormError(
+        blockingTripLock?.lockMessage ||
+          'Selesaikan trip sebelumnya terlebih dahulu sebelum memproses trip ini.'
+      );
+      return;
+    }
     if (!isWarehouseDeparted) {
       setFormError(
         'Serah terima belum bisa dilakukan. Silakan Check Out keberangkatan gudang terlebih dahulu.'
@@ -847,7 +860,28 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
             </div>
           ) : (
             <div className="space-y-2.5 pt-1">
-              {!isWarehouseDeparted && (
+              {isTripLocked && (
+                <div className="p-3 bg-amber-500/12 border border-amber-500/30 rounded-2xl text-xs text-amber-950 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span className="font-semibold leading-snug">
+                      {blockingTripLock?.lockMessage ||
+                        'Selesaikan trip sebelumnya terlebih dahulu sebelum memulai trip ini.'}
+                    </span>
+                  </div>
+                  {onOpenBlockingTrip && blockingTripLock?.blockingTripNumber && (
+                    <button
+                      type="button"
+                      onClick={onOpenBlockingTrip}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      <span>Buka Trip {blockingTripLock.blockingTripNumber}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!isTripLocked && !isWarehouseDeparted && (
                 <div className="p-3 bg-rose-500/10 border border-rose-500/25 rounded-2xl text-xs text-rose-950 space-y-2">
                   <div className="flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 text-[#B91C24] shrink-0 mt-0.5" />
@@ -868,7 +902,7 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
                 </div>
               )}
 
-              {isLastStop && isWarehouseDeparted && (
+              {!isTripLocked && isLastStop && isWarehouseDeparted && (
                 <div className="p-2.5 bg-amber-500/10 border border-amber-500/25 rounded-2xl text-xs text-amber-950 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
                   <span className="font-semibold">
@@ -886,12 +920,14 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
               <button
                 type="button"
                 onClick={handleConfirm}
-                disabled={!isWarehouseDeparted}
+                disabled={!isWarehouseDeparted || isTripLocked}
                 className="w-full min-h-[48px] py-3 px-4 bg-[#168A45] hover:bg-[#13743A] active:bg-[#0F5E2F] disabled:bg-slate-300/75 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-extrabold text-sm rounded-xl shadow-[0_6px_18px_rgba(22,138,69,0.22)] transition-all cursor-pointer flex items-center justify-center gap-2"
               >
-                <CheckCircle2 className="w-4 h-4" />
+                {isTripLocked ? <Lock className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
                 <span className="truncate">
-                  {!isWarehouseDeparted
+                  {isTripLocked
+                    ? `Selesaikan Trip ${blockingTripLock?.blockingTripNumber ?? 'Sebelumnya'} Dahulu`
+                    : !isWarehouseDeparted
                     ? 'Wajib Check Out Gudang Dahulu'
                     : isLastStop
                     ? 'Konfirmasi dan Selesai'

@@ -195,6 +195,23 @@ h1, h2, h3, .font-display {
     inset 0 1px 1px rgba(255, 255, 255, 0.2);
 }
 
+.tactile-btn-slate {
+  background: linear-gradient(165deg, #64748B 0%, #475569 54%, #334155 100%);
+  box-shadow:
+    0 7px 0 #1E293B,
+    0 14px 24px -4px rgba(51, 65, 85, 0.34),
+    inset 0 2px 3px rgba(255, 255, 255, 0.34),
+    inset 0 -4px 8px rgba(15, 23, 42, 0.35);
+}
+
+.tactile-btn-slate:active {
+  box-shadow:
+    0 2px 0 #1E293B,
+    0 4px 10px -2px rgba(51, 65, 85, 0.28),
+    inset 0 3px 7px rgba(15, 23, 42, 0.42),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
