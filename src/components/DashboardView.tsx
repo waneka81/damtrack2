@@ -586,22 +586,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       >
         {showTripHeader && (
           <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/70 min-w-0 flex-nowrap">
-            <div className="flex items-center gap-2 min-w-0 flex-1 flex-nowrap overflow-hidden text-xs sm:text-sm">
-              <span className={`font-extrabold tracking-tight shrink-0 whitespace-nowrap ${tripTheme.tripTag}`}>
-                Trip {tripIndex + 1}
-              </span>
-              {targetTrip.date && targetTrip.date !== '-' && (
-                <>
-                  <span className="text-slate-300 shrink-0" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0 tabular-nums">
-                    {formatTripDate(targetTrip.date).dateOnly}
-                  </span>
-                </>
-              )}
-            </div>
-
             <div
               className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100/85 border border-slate-200/80 shrink-0"
               role="tablist"
@@ -640,6 +624,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 );
               })}
             </div>
+
+            {targetTrip.date && targetTrip.date !== '-' && (
+              <span className="text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0 tabular-nums">
+                {formatTripDate(targetTrip.date).dateOnly}
+              </span>
+            )}
           </div>
         )}
 
